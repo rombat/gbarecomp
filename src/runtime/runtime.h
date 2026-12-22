@@ -73,8 +73,8 @@ struct RunOptions {
     const char*   builtin_rom_sha1  = nullptr;
     std::uint32_t builtin_rom_crc32 = 0;
     // Native code loaded at run time, for a runner built without a cartridge.
-    // Null uses the dispatch table linked into the executable. The caller must
-    // require the ROM this program was generated from.
+    // Null uses the dispatch table linked into the executable.
+    // The caller must require the ROM this program was generated from.
     const RuntimeNativeProgram* native_program = nullptr;
 
     // Non-null opts this game into the data-only .gbamod package catalog.

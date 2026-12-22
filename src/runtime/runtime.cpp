@@ -1917,8 +1917,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 #else
     std::printf("picture_backend=native-gpu-required\n");
 #endif
-#elif defined(GBARECOMP_ANDROID_LEGACY_RENDERER)
-    std::printf("picture_backend=android-legacy-software-scanlines\n");
+#elif defined(GBARECOMP_SOFTWARE_RENDERER)
+    std::printf("picture_backend=software-scanlines\n");
 #else
     std::printf("picture_backend=LLE scanline compositor\n");
 #endif
@@ -3686,7 +3686,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                       resize_view_enabled, opts.freely_resizable_window, args.audio_rate)) {
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
             HostWindow::report_graphics_error("Native GPU graphics could not start. A compatible GPU renderer is required.");
-#elif defined(GBARECOMP_ANDROID_LEGACY_RENDERER)
+#elif defined(GBARECOMP_SOFTWARE_RENDERER)
             HostWindow::report_graphics_error("The game picture could not start on this device.");
 #endif
             gbarecomp::overlay_loader_shutdown();
@@ -5625,8 +5625,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         args.bios_hle ? "HLE" : "LLE",
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
         "native-owned-frame-gpu-required",
-#elif defined(GBARECOMP_ANDROID_LEGACY_RENDERER)
-        "android-legacy-software-tile-spans",
+#elif defined(GBARECOMP_SOFTWARE_RENDERER)
+        "software-tile-spans",
 #else
         "LLE-per-pixel",
 #endif

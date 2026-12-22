@@ -41,13 +41,13 @@ def require_release(build_dir):
         ("GBARECOMP_DEBUG_RINGS", "OFF"),
         ("CMAKE_BUILD_TYPE", "Release"),
     ), "packaging")
-    if values.get("GBARECOMP_PICTURE_BACKEND") == "software":
+    if values.get("GBARECOMP_PICTURE_BACKEND") == "android-legacy":
         # This exception is target-derived by the engine profile. It does not
         # permit desktop software rendering or switch CPU/audio/memory to LLE.
         return require_values(build_dir, (
             ("GBARECOMP_TARGET_PLATFORM", "android"),
             ("GBARECOMP_ANDROID_GRAPHICS", "legacy"),
-            ("GBARECOMP_PICTURE_BACKEND", "software"),
+            ("GBARECOMP_PICTURE_BACKEND", "android-legacy"),
             ("GBARECOMP_NATIVE_DRAW_JOBS", "OFF"),
             ("GBARECOMP_GPU_HD_EXPERIMENT", "OFF"),
             ("GBARECOMP_DEFERRED_HD_EXPERIMENT", "OFF"),

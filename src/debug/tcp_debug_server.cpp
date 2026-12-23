@@ -1141,12 +1141,12 @@ void dispatch(const TcpDebugServer::Context& ctx, std::string_view req,
     }
     if (contains("\"counters\"")) {
         auto val = [&](uint64_t* p) -> uint64_t { return p ? *p : 0u; };
-        char buf[256];
+        char buf[320];
         std::snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"steps\":%llu,\"irq_entries\":%llu,"
             "\"swi_entries\":%llu,\"halt_steps\":%llu,"
             "\"vblank_irqs_raised\":%llu,\"cycles_elapsed\":%llu,"
-            "\"last_step_cycles\":%u,\"sync_frames\":%llu}",
+            "\"last_step_cycles\":%u,\"sync_frames\":%llu,\"vblank_waits\":%llu}",
             static_cast<unsigned long long>(val(ctx.steps)),
             static_cast<unsigned long long>(val(ctx.irq_entries)),
             static_cast<unsigned long long>(val(ctx.swi_entries)),
@@ -1155,7 +1155,8 @@ void dispatch(const TcpDebugServer::Context& ctx, std::string_view req,
             static_cast<unsigned long long>(val(ctx.cycles_elapsed)),
             static_cast<unsigned>(ctx.last_step_cycles ?
                 *ctx.last_step_cycles : 0u),
-            static_cast<unsigned long long>(val(ctx.sync_frames)));
+            static_cast<unsigned long long>(val(ctx.sync_frames)),
+            static_cast<unsigned long long>(val(ctx.vblank_waits)));
         out = buf;
         return;
     }

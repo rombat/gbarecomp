@@ -111,6 +111,7 @@
 // ctx.irq_entries (the run-loop local never increments — IRQs are taken in
 // runtime_tick, not here). See MC-HP-002 IRQ-delivery comparison.
 extern "C" unsigned long long g_runtime_irq_entries;
+extern "C" unsigned long long g_runtime_vblank_waits;
 
 // Present-in-place hook setter (defined in runtime_bus_bridge.cpp). Registering
 // a hook makes the per-VBlank frame-present yield present + resume in place
@@ -3154,6 +3155,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         (void)irq_entries;
         ctx.irq_entries = reinterpret_cast<uint64_t*>(&g_runtime_irq_entries);
         ctx.swi_entries = &swi_entries;
+        ctx.vblank_waits = reinterpret_cast<uint64_t*>(&g_runtime_vblank_waits);
         ctx.halt_steps = &halt_steps;
         ctx.vblank_irqs_raised = &vblank_irqs_raised;
         ctx.steps = &taken;

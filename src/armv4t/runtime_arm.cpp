@@ -1931,6 +1931,10 @@ extern "C" void runtime_restore_cpsr_from_spsr(void) {
 // strong (production) version aborts there — that abort is the
 // "BIOS not recompiled" gate.
 
+// VBlankIntrWait calls. A game makes one per main-loop iteration, so a harness
+// can line up two engines on it. The oracle counts the same.
+extern "C" unsigned long long g_runtime_vblank_waits = 0;
+
 namespace {
 
 // SWI exception entry up to (not including) the BIOS vector dispatch. Returns
@@ -1945,6 +1949,8 @@ bool swi_enter(uint32_t swi_imm) {
                             saved_cpsr, 0);
     runtime_swi_log_record(swi_imm, return_address, g_cpu.R[0], g_cpu.R[1],
                            g_cpu.R[2], g_cpu.R[14], bus_read_u32(0x03007FF8u));
+    if (((saved_cpsr & CPSR_T_BIT) ? swi_imm & 0xFFu : (swi_imm >> 16) & 0xFFu) == 0x05u)
+        ++g_runtime_vblank_waits;
 
     // Wait states of the SWI instruction's own opcode fetch in the calling
     // code region (the generated code leaves the whole SWI cost to us).

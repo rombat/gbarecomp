@@ -42,6 +42,7 @@ extern "C" {
 #include <mgba/core/interface.h>
 #include <mgba/core/log.h>
 #include <mgba/core/timing.h>
+#include <mgba/internal/arm/arm.h>
 #include <mgba/internal/gba/dma.h>
 #include <mgba/internal/gba/gba.h>
 #include <mgba-util/vfs.h>
@@ -181,6 +182,20 @@ struct OracleAudioTap {
     }
 };
 
+// VBlankIntrWait calls, counted like the native `vblank_waits`. mGBA has no
+// hook for them, so its two SWI handlers are wrapped.
+uint64_t g_vblank_waits = 0;
+void (*g_swi16)(ARMCore*, int) = nullptr;
+void (*g_swi32)(ARMCore*, int) = nullptr;
+void counting_swi16(ARMCore* cpu, int immediate) {
+    if (immediate == 0x05) ++g_vblank_waits;
+    g_swi16(cpu, immediate);
+}
+void counting_swi32(ARMCore* cpu, int immediate) {
+    if (immediate >> 16 == 0x05) ++g_vblank_waits;
+    g_swi32(cpu, immediate);
+}
+
 struct Oracle {
     mCore*   core    = nullptr;
     uint32_t vblanks = 0;     // VBlank events observed since reset
@@ -284,6 +299,11 @@ struct Oracle {
             (!bios_path || !*bios_path) && rom_path && *rom_path;
         core->opts.skipBios = skip_bios;
         core->reset(core);
+        ARMInterruptHandler& irqh = static_cast<GBA*>(core->board)->cpu->irqh;
+        g_swi16 = irqh.swi16;
+        g_swi32 = irqh.swi32;
+        irqh.swi16 = counting_swi16;
+        irqh.swi32 = counting_swi32;
         if (!skip_bios) apply_real_hw_reset();
         core->setAVStream(core, &audio.stream);
         audio.clear_samples();
@@ -431,6 +451,10 @@ void dispatch(Oracle& o, std::string_view req, std::string& out) {
     }
     if (starts("\"emu_vblank_count\"")) {
         emit_ok_int(out, "vblanks", o.vblanks);
+        return;
+    }
+    if (starts("\"emu_vblank_waits\"")) {
+        emit_ok_int(out, "vblank_waits", g_vblank_waits);
         return;
     }
     if (starts("\"emu_step_inst\"")) {
@@ -596,6 +620,7 @@ void dispatch(Oracle& o, std::string_view req, std::string& out) {
         o.vblanks    = 0;
         o.frame      = 0;
         o.inst_count = 0;
+        g_vblank_waits = 0;
         o.audio.clear_samples();
         out = "{\"ok\":true}";
         return;

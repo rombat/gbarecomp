@@ -69,6 +69,7 @@ public:
         // report them. Host updates these between commands.
         uint64_t* irq_entries        = nullptr;
         uint64_t* swi_entries        = nullptr;
+        uint64_t* vblank_waits       = nullptr;
         uint64_t* halt_steps         = nullptr;
         uint64_t* vblank_irqs_raised = nullptr;
         uint64_t* steps              = nullptr;

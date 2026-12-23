@@ -522,6 +522,7 @@ struct Backend {
     int pad_buttons[20] = {};
     int pad_axes[20] = {};
     int pad_axis_dirs[20] = {};
+    bool stick_dpad = false;
     int pad_deadzone = 6553;
 #endif
     HotkeyBind   hotkeys[HK_COUNT];     // [KeyMap] bindings
@@ -574,6 +575,8 @@ void load_controller_bindings(Backend* b) {
         SDL_GameControllerGetJoystick(b->controller)),guid,sizeof(guid));
     rui_pad_binds_init(&kRuiGbaPadSpec,path.c_str());
     b->pad_deadzone=std::max(1,rui_pad_binds_deadzone(&kRuiGbaPadSpec,path.c_str(),guid)*32767/100);
+    // The left stick doubles as the D-pad, unless the player mapped one of its axes.
+    b->stick_dpad=true;
     for(int i=0;i<kRuiGbaPadSpec.count && i<20;++i) {
         char source[48];rui_pad_binds_label(&kRuiGbaPadSpec,path.c_str(),guid,i,source,sizeof(source));
         b->pad_buttons[i]=(int)SDL_GameControllerGetButtonFromString(source);
@@ -583,6 +586,8 @@ void load_controller_bindings(Backend* b) {
             b->pad_axis_dirs[i]=source[size-1]=='+'?1:-1;source[size-1]=0;
             b->pad_axes[i]=(int)SDL_GameControllerGetAxisFromString(source);
         }
+        if(b->pad_axes[i]==SDL_CONTROLLER_AXIS_LEFTX || b->pad_axes[i]==SDL_CONTROLLER_AXIS_LEFTY)
+            b->stick_dpad=false;
     }
 }
 #endif
@@ -3773,6 +3778,17 @@ HostWindow::Events HostWindow::pump() {
                 pressed|=b->pad_axis_dirs[i]>0?value>=b->pad_deadzone:value<=-b->pad_deadzone;
             }
             if(pressed)keys&=static_cast<uint16_t>(~(1u<<kRuiGbaKeyBits[i%10]));
+        }
+        if(b->stick_dpad) {
+            // Half tilt, not the binding deadzone: a slight drift must not turn a straight push into a diagonal.
+            constexpr int kTilt=16000;
+            const int x=SDL_GameControllerGetAxis(b->controller,SDL_CONTROLLER_AXIS_LEFTX);
+            const int y=SDL_GameControllerGetAxis(b->controller,SDL_CONTROLLER_AXIS_LEFTY);
+            // KEYINPUT bits 4..7 are right, left, up and down.
+            if(x>=kTilt)  keys&=static_cast<uint16_t>(~(1u<<4));
+            if(x<=-kTilt) keys&=static_cast<uint16_t>(~(1u<<5));
+            if(y<=-kTilt) keys&=static_cast<uint16_t>(~(1u<<6));
+            if(y>=kTilt)  keys&=static_cast<uint16_t>(~(1u<<7));
         }
 #else
         const struct {

@@ -76,7 +76,8 @@ int game_main(int argc, char** argv) {
 #if defined(GBAGAME_NETPLAY)
         if (opts.netplay) gbarecomp::parse_gba_netplay_arguments(args, *opts.netplay);
 #endif
-        if (game_launcher_preboot(args, opts)) return 0;
+        if (const int stop = game_launcher_preboot(args, opts)) return stop == 1 ? 0 : 1;
+        if (entry.run) return entry.run(args, opts);
         std::vector<char*> av;
         av.reserve(args.size() + 1);
         for (auto& arg : args) av.push_back(arg.data());

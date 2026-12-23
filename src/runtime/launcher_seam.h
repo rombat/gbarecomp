@@ -758,8 +758,9 @@ inline const char* native_save_path(void* opaque, const char* rom_path) {
 }  // namespace gbarecomp_seam
 
 // Run the pre-boot launcher. Returns 1 if the user quit (caller returns 0
-// from main without booting), 0 to continue into run_game() — with `args`
-// extended by the launcher-committed settings when the launcher ran.
+// from main without booting), 2 after an error (already printed), 0 to
+// continue into run_game() — with `args` extended by the launcher-committed
+// settings when the launcher ran.
 inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
                                       const gbarecomp::RunOptions& opts) {
     using namespace gbarecomp_seam;
@@ -874,7 +875,7 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
             save_argv.data(), opts, &save_override, &save_error)) {
         std::fprintf(stderr, "[gbarecomp:launcher] invalid save configuration: %s\n",
                      save_error.c_str());
-        return 1;
+        return 2;
     }
     // A compatibility decision needs a visible Play button even if the
     // player normally skips it. Keep their preference for later boots.
@@ -882,7 +883,8 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
         !opts.launcher_native_save_managed_externally &&
         (save_override.empty() || opts.mod_native_program_count ||
          opts.native_save_warning(save_override.c_str(), 0));
-    if (saved_or_cli_skip && !check_save &&
+    const bool required = saved_or_cli_skip && opts.launcher_required && opts.launcher_required();
+    if (saved_or_cli_skip && !check_save && !required &&
         !(opts.launcher_enable_rom_patches && cfg.rom_patch_enabled)) {
         // Boot straight in, but still honor the persisted settings.
         seam_append_setting_args(args, cfg, opts);
@@ -1093,13 +1095,29 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
     std::string title = std::string(gi.name) + " \xE2\x80\x94 Launcher";
 #if defined(RECOMP_UI_HAS_NETPLAY_HOST)
     try { gbarecomp_seam::configure_netplay(gi,opts,player_dir.string()); }
-    catch (const std::exception& e) { std::fprintf(stderr,"netplay: %s\n",e.what()); return 1; }
+    catch (const std::exception& e) { std::fprintf(stderr,"netplay: %s\n",e.what()); return 2; }
 #endif
+    if (opts.launcher_configure) opts.launcher_configure(gi);
 
     char picked_rom[1024] = {0};
     int rc = recomp_launcher_run_window(title.c_str(), &ls, &gi, dir.c_str(),
                                         seed_rom.c_str(),
                                         picked_rom, sizeof(picked_rom));
+#if defined(RECOMP_LAUNCHER_HAS_LAUNCH_PROVIDER)
+    if (rc == RECOMP_LAUNCHER_RESULT_RESET_SETTINGS) {
+        for (const std::string& path : {config_path, keybinds_path,
+                                        state_path(nullptr, "input.ini"),
+                                        state_path(nullptr, "launcher-window.ini")}) {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+            if (ec) std::fprintf(stderr, "[gbarecomp:launcher] cannot delete %s: %s\n",
+                                 path.c_str(), ec.message().c_str());
+        }
+        // Opening it again reads everything from scratch.
+        args.push_back("--launcher");
+        return gbarecomp_launcher_preboot(args, opts);
+    }
+#endif
     if (rc != 0 && rc != 1) return 0; // unavailable: fall back to the asset picker
 #if defined(RECOMP_UI_HAS_NETPLAY_HOST)
     if (rc == 0) {
@@ -1110,7 +1128,7 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
     }
 #endif
     try { gbarecomp_seam::accept_netplay(ls.netplay_launch,opts); }
-    catch (const std::exception& e) { std::fprintf(stderr,"netplay: %s\n",e.what()); return 1; }
+    catch (const std::exception& e) { std::fprintf(stderr,"netplay: %s\n",e.what()); return 2; }
     }
 #endif
 

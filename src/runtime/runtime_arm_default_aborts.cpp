@@ -994,7 +994,9 @@ extern "C" int runtime_bridge_interpret(uint32_t entry_pc, bool entry_thumb,
         // g_irq_iret_depth via runtime_exception_return) and terminate
         // runtime_irq()'s drive loop.
         if ((irq_cont || top_level) && (cpu.R[15] & ~1u) != entry_pc &&
-            runtime_has_static_entry(cpu.R[15], cpu.thumb ? 1 : 0)) {
+            (runtime_has_static_entry(cpu.R[15], cpu.thumb ? 1 : 0) ||
+             // No BIOS image to interpret: the dispatcher runs the native service.
+             (bus->native_bios() && cpu.R[15] < 0x00004000u))) {
             break;
         }
 

@@ -12,6 +12,9 @@ struct GameEntry {
     void (*configure)(RunOptions&, bool mobile) = nullptr;
     // Return -1 to continue, or a process exit code after handling an option.
     int (*prepare_arguments)(std::vector<std::string>&, RunOptions&, bool mobile) = nullptr;
+    // Called after the launcher instead of run_game(), which it must call itself.
+    // Returns the process exit code.
+    int (*run)(std::vector<std::string>&, RunOptions&) = nullptr;
 };
 
 GameEntry game_entry();

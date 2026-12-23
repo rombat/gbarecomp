@@ -13,6 +13,8 @@
 #include <string>
 #include "../armv4t/native_program.h"
 
+struct RecompLauncherCGameInfo;
+
 namespace gbarecomp {
 struct GbaNetplayLaunch;
 struct ViewGeometry;
@@ -410,6 +412,10 @@ struct RunOptions {
     // null => the launcher's default "assets/img/boxart.tga". Multi-variant
     // repos stage one file per variant (e.g. "assets/img/boxart_firered.tga").
     const char* launcher_boxart = nullptr;
+    // Last word on what the launcher shows, for recomp-ui options without a field here.
+    void (*launcher_configure)(RecompLauncherCGameInfo&) = nullptr;
+    // Asked when the player skips the launcher. True shows it for this start.
+    bool (*launcher_required)() = nullptr;
 };
 
 // Read only the same config/region overlays and CLI save override as boot.

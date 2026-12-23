@@ -3027,7 +3027,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         // already relies on exactly this. Mutating ops (savestate/load) require
         // the game PARKED at a frame boundary (the only place the host
         // call-return stack is consistent) — enforced by park_and_wait below.
-        enum RunState { RS_PAUSED = 0, RS_RUNNING = 1, RS_STEP = 2, RS_QUIT = 3 };
+        enum RunState { RS_PAUSED = 0, RS_RUNNING = 1, RS_STEP = 2, RS_QUIT = 3,
+                        RS_STEP_INST = 4 };
         std::mutex              ctl_m;
         std::condition_variable ctl_cv;
         int  ctl_state     = RS_PAUSED;
@@ -3057,10 +3058,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 // (step_frame never returns); the server thread stays live for
                 // observation regardless. set_keyinput writes bus.io directly and
                 // persists, so input set before `continue` holds across frames.
-                bool ok = step_frame();
-                if (ok) wram_trace_tick();
+                const bool one_inst = st == RS_STEP_INST;
+                bool ok = one_inst ? step_once() : step_frame();
+                if (ok && !one_inst) wram_trace_tick();
                 std::lock_guard<std::mutex> lk(ctl_m);
-                if (st == RS_STEP) {
+                if (st == RS_STEP || one_inst) {
                     ctl_step_ok   = ok;
                     ctl_step_done = true;
                     ctl_state     = RS_PAUSED;
@@ -3092,18 +3094,19 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         ctx.runtime_trace_copy = runtime_trace_copy_recent;
         ctx.bus = &bus;
         ctx.ppu = &ppu;
-        // Synchronous step: drive ONE frame on the game thread and wait for it.
+        // Synchronous step: drive ONE frame (or one dispatch) on the game thread and wait for it.
         // Same observable semantics as the old in-line step (the WRAM trace fires
         // on the game thread inside step). Oracle lockstep scripts are unaffected.
-        ctx.step = [&]() -> bool {
+        auto run_step = [&](RunState kind) -> bool {
             std::unique_lock<std::mutex> lk(ctl_m);
             ctl_step_done = false;
-            ctl_state     = RS_STEP;
+            ctl_state     = kind;
             ctl_cv.notify_all();
             ctl_cv.wait(lk, [&] { return ctl_step_done; });
             return ctl_step_ok;
         };
-        ctx.step_inst = step_once;
+        ctx.step = [&]() { return run_step(RS_STEP); };
+        ctx.step_inst = [&]() { return run_step(RS_STEP_INST); };
         ctx.savestate_save = [&](const std::string& p, std::string& e) -> bool {
             if (!park_and_wait(2000)) {
                 e = "core not parked (running/wedged) — pause first";
@@ -3135,7 +3138,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             int st; bool pk;
             { std::lock_guard<std::mutex> lk(ctl_m); st = ctl_state; pk = ctl_parked; }
             const char* name = st == RS_RUNNING ? "running"
-                             : st == RS_STEP    ? "stepping"
+                             : st == RS_STEP || st == RS_STEP_INST ? "stepping"
                              : st == RS_QUIT    ? "quit" : "paused";
             char buf[192];
             std::snprintf(buf, sizeof(buf),

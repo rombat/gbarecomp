@@ -3012,8 +3012,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     };
     if (args.tcp_port > 0) {
         // ── Free-run threading model ───────────────────────────────────────
-        // The game CORE runs on a dedicated thread; the TCP server runs on THIS
-        // (main) thread. Synchronous `step` (oracle lockstep) signals the game
+        // The game CORE runs on THIS (main) thread, like in windowed play; the TCP
+        // server runs on its own thread. A std::thread gets 512 KiB of stack on
+        // macOS, too small for generated code. Synchronous `step` (oracle lockstep) signals the game
         // thread and waits — same observable behavior as before, so existing
         // diff/lockstep scripts are unaffected. `continue` lets the game
         // free-run, which frees the server thread to answer OBSERVATION commands
@@ -3033,7 +3034,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         bool ctl_step_done = false;
         bool ctl_step_ok   = true;
 
-        std::thread game_thread([&]() {
+        auto run_game = [&]() {
             // Finite-stack guard: the split vblank-wait loop nests host frames
             // per spin iteration; a post-event flow that stops unwinding it
             // would exhaust this thread's default 8 MiB stack. Unwind through
@@ -3068,7 +3069,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                     ctl_cv.notify_all();
                 }
             }
-        });
+        };
 
         // Park the game at a frame boundary (best-effort, timeout). Returns true
         // if parked; false if the core is wedged/running past the timeout (then a
@@ -3165,17 +3166,19 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         ctx.cycles_elapsed = reinterpret_cast<uint64_t*>(&g_runtime_cycles);
         ctx.last_step_cycles = &last_step_cycles;
         ctx.sync_frames = &vblank_count;
-        bool ok = server.run(args.tcp_port, ctx);
-        // Server returned (client sent `quit`). Stop the game thread. If it is
-        // wedged in a freeze it will not observe RS_QUIT until the frame returns
-        // (it never will) — but a clean quit is always issued while parked, so
-        // join() returns; a wedged session is ended with taskkill instead.
-        {
+        bool ok = false;
+        std::thread server_thread([&]() {
+            ok = server.run(args.tcp_port, ctx);
+            // Server returned (client sent `quit`). Stop the game. If it is
+            // wedged in a freeze it will not observe RS_QUIT until the frame returns
+            // (it never will) — but a clean quit is always issued while parked, so
+            // run_game() returns; a wedged session is ended with taskkill instead.
             std::lock_guard<std::mutex> lk(ctl_m);
             ctl_state = RS_QUIT;
             ctl_cv.notify_all();
-        }
-        if (game_thread.joinable()) game_thread.join();
+        });
+        run_game();
+        server_thread.join();
         bool save_ok = flush_save() != SaveFlush::Failed;
         write_session_diagnostics(opts, "exit", ppu.frame_count());
         // Flush diagnostics BEFORE the worker join: the join can block behind

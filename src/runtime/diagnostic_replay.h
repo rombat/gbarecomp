@@ -202,6 +202,8 @@ private:
 // Identity stamped into every segment header and checked on playback.
 // 16 hex digits of the running executable's content hash, or "unknown".
 std::string diagnostic_executable_hash();
+// The same 16 hex digits for any file, or "unknown".
+std::string diagnostic_file_hash(const char* path);
 // The engine revision this runtime was configured from (CMake), or "unknown".
 const char* diagnostic_engine_revision();
 // config.ini [Diagnostics] replay_capture=0|1; `fallback` when absent.

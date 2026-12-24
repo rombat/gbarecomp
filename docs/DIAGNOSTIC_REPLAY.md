@@ -148,7 +148,7 @@ Files are text, one record per line. `<file>.state` holds the checkpoint blobs.
 
 ```
 GBARECOMP-REPLAY 1
-BUILD <engine revision> <executable hash> <title>
+BUILD <engine revision> <executable hash>[+<program file hash>] <title>
 ROM <sha1>
 SEGMENT <n> <unix time>
 S <offset> <size> <hash> <C|R>   checkpoint (C: live continued, R: live restored)

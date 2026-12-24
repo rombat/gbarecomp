@@ -752,23 +752,23 @@ fs::path executable_path() {
 }
 }  // namespace
 
+std::string diagnostic_file_hash(const char* path) {
+    std::FILE* f = path && *path ? std::fopen(path, "rb") : nullptr;
+    if (!f) return "unknown";
+    ReplayHash h;
+    std::vector<char> buf(1u << 20);
+    std::size_t n;
+    while ((n = std::fread(buf.data(), 1, buf.size(), f)) != 0) h.update(buf.data(), n);
+    const bool ok = !std::ferror(f);
+    std::fclose(f);
+    if (!ok) return "unknown";
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(h.finish()));
+    return hex;
+}
+
 std::string diagnostic_executable_hash() {
-    static const std::string cached = [] {
-        const fs::path path = executable_path();
-        std::FILE* f = path.empty() ? nullptr : std::fopen(path.string().c_str(), "rb");
-        if (!f) return std::string("unknown");
-        ReplayHash h;
-        std::vector<char> buf(1u << 20);
-        std::size_t n;
-        while ((n = std::fread(buf.data(), 1, buf.size(), f)) != 0) h.update(buf.data(), n);
-        const bool ok = !std::ferror(f);
-        std::fclose(f);
-        if (!ok) return std::string("unknown");
-        char hex[17];
-        std::snprintf(hex, sizeof(hex), "%016llx",
-                      static_cast<unsigned long long>(h.finish()));
-        return std::string(hex);
-    }();
+    static const std::string cached = diagnostic_file_hash(executable_path().string().c_str());
     return cached;
 }
 

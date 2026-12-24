@@ -4934,6 +4934,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     diag_config.rom_sha1 = rom_sha1;
     diag_config.engine_revision = diagnostic_engine_revision();
     diag_config.executable_hash = diagnostic_executable_hash();
+    if (opts.native_program_file)
+        diag_config.executable_hash += "+" + diagnostic_file_hash(opts.native_program_file);
     diag_config.title = opts.builtin_game_name && *opts.builtin_game_name
         ? opts.builtin_game_name : GBARECOMP_WINDOW_TITLE;
     if (const char* d = std::getenv("GBARECOMP_DIAGNOSTICS_DIR"); d && *d)

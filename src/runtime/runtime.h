@@ -78,6 +78,8 @@ struct RunOptions {
     // Null uses the dispatch table linked into the executable.
     // The caller must require the ROM this program was generated from.
     const RuntimeNativeProgram* native_program = nullptr;
+    // File `native_program` comes from. Diagnostic recordings identify the build with it too.
+    const char* native_program_file = nullptr;
 
     // Non-null opts this game into the data-only .gbamod package catalog.
     // Packages target this stable ID plus builtin_rom_sha1 and may activate

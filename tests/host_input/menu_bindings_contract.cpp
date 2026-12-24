@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 #if !SDL_VERSION_ATLEAST(2,24,0)
 int main() { return 77; }
@@ -40,6 +41,66 @@ void ini_file_keeps_the_rest(const std::string& dir) {
     gbarecomp::save_ini_value(path, "A", "y", "2");
     check(read(path) == "; note\n[A]\nx = 1\ny = 2\n\n[Menu]\nsound = 0\n# keep\n\n[B]\nsound = 9\n",
           "only the asked value changes, in its own section");
+}
+
+// Clicks and keys of the game must not reach the menu once it opens.
+void menu_ignores_earlier_input(RecompRuntimeUi* ui, const int& actions) {
+    gbarecomp::HostWindow window;
+    check(window.open(3), "window opens for the mouse");
+    window.set_runtime_ui(ui);
+    window.set_integer_scale(true);  // otherwise SDL gives the mouse in GBA pixels
+    const std::vector<unsigned char> picture(240 * 160 * 3, 0);
+    const auto frame = [&] { window.pump(); window.present(picture.data()); };
+    Uint32 id = 1;
+    while (id < 100 && !SDL_GetWindowFromID(id)) ++id;
+    const auto click = [&](int x, int y) {
+        SDL_Event move{};
+        move.type = SDL_MOUSEMOTION;
+        move.motion.windowID = id;
+        move.motion.x = x;
+        move.motion.y = y;
+        SDL_PushEvent(&move);
+        for (const Uint32 type : {SDL_MOUSEBUTTONDOWN, SDL_MOUSEBUTTONUP}) {
+            SDL_Event press{};
+            press.type = type;
+            press.button.windowID = id;
+            press.button.button = SDL_BUTTON_LEFT;
+            press.button.x = x;
+            press.button.y = y;
+            SDL_PushEvent(&press);
+        }
+    };
+    constexpr int kRowX = 450, kRowY = 150;
+    recomp_runtime_ui_open(ui);
+    for (int i = 0; i < 3; ++i) frame();
+    click(kRowX, kRowY);
+    for (int i = 0; i < 6; ++i) frame();
+    check(actions == 1, "a click in the open menu works");
+    recomp_runtime_ui_close(ui);
+    frame();
+    click(kRowX, kRowY);
+    frame();
+    click(kRowX, kRowY);
+    window.pump();
+    recomp_runtime_ui_open(ui);
+    for (int i = 0; i < 10; ++i) frame();
+    check(actions == 1, "a click in the game does nothing in the menu opened after it");
+
+    const auto escape = [&](bool repeat) {
+        SDL_Event event{};
+        event.type = SDL_KEYDOWN;
+        event.key.keysym.scancode = SDL_SCANCODE_ESCAPE;
+        event.key.keysym.sym = SDLK_ESCAPE;
+        event.key.repeat = repeat;
+        SDL_PushEvent(&event);
+        return window.pump();
+    };
+    recomp_runtime_ui_close(ui);
+    recomp_runtime_ui_open(ui);
+    escape(false);
+    check(!recomp_runtime_ui_is_open(ui), "Escape closes the menu");
+    check(!escape(true).quit && !recomp_runtime_ui_is_open(ui), "holding it doesn't open it again");
+    window.set_runtime_ui(nullptr);
 }
 
 }  // namespace
@@ -84,7 +145,11 @@ int main(int argc, char** argv) {
     RecompRuntimeUiConfig config{};
     config.items = &row;
     config.item_count = 1;
+    int actions = 0;
+    config.callbacks.context = &actions;
+    config.callbacks.run_action = [](void* count, const RecompRuntimeUiItem*) { return ++*static_cast<int*>(count); };
     RecompRuntimeUi* ui = recomp_runtime_ui_create(&config);
+    menu_ignores_earlier_input(ui, actions);
 
     {
         gbarecomp::HostWindow window;
@@ -177,6 +242,10 @@ int main(int argc, char** argv) {
         check(text("input.controller.r") == "Right trigger" &&
                   text("input.controller_shortcut.fast_forward") == "RB",
               "a trigger is swapped with fast-forward");
+        window.menu_action("input.controller_shortcut.fast_forward");
+        axis(SDL_CONTROLLER_AXIS_LEFTX, 30000);
+        axis(SDL_CONTROLLER_AXIS_LEFTX, 0);
+        check(text("input.controller_shortcut.fast_forward") == "RB", "the stick that moves can't fast-forward");
         window.menu_action("input.keyboard.up");
         button(first, SDL_CONTROLLER_BUTTON_B);
         check(text("input.keyboard.up") == "Up" && recomp_runtime_ui_is_open(ui), "B cancels a key");

@@ -158,6 +158,11 @@ void save_source(Backend* b, BindTarget target, int source) {
 const char* assign_source(Backend* b, BindTarget target, int source) {
     const int old = bound_source(b, target);
     if (old == source) return "Saved";
+    // The left stick already moves the character, unless a direction uses it.
+    if (target.kind == BindTarget::PadFastForward && b->stick_dpad &&
+        source >= assist_pad_axis(SDL_CONTROLLER_AXIS_LEFTX, false) &&
+        source <= assist_pad_axis(SDL_CONTROLLER_AXIS_LEFTY, true))
+        return "Already used";
     BindTarget owner;
     if (bound_source(b, {BindTarget::PadFastForward, 0}) == source) owner = {BindTarget::PadFastForward, 0};
     for (int slot = 0; slot < RUI_GBA_PAD_ACTIONS; ++slot)

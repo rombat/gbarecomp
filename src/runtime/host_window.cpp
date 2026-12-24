@@ -26,6 +26,7 @@
 #include <fstream>
 #include <filesystem>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -552,6 +553,7 @@ struct Backend {
     Uint32       capture_axes_held = 0; // tilted since before the wait
     SDL_Scancode capture_key_held = SDL_SCANCODE_UNKNOWN;
     std::vector<SDL_GameController*> capture_controllers;
+    bool         menu_was_drawn = false;
     uint16_t     menu_keys_held = 0;    // GBA buttons still held since the menu closed
 #endif
     std::vector<int16_t> output_buf;    // filtered and scaled host samples
@@ -611,6 +613,9 @@ constexpr int kFastForward = 1;  // assist_key and assist_pad index
 int fast_forward_source(const Backend* b) {
     const int source = b->assist_pad[kFastForward];
 #if defined(GBARECOMP_GBA_PAD_BINDS)
+    const bool left_stick = source >= assist_pad_axis(SDL_CONTROLLER_AXIS_LEFTX, false) &&
+                            source <= assist_pad_axis(SDL_CONTROLLER_AXIS_LEFTY, true);
+    if (b->game_buttons_first && b->controller && b->stick_dpad && left_stick) return 0;
     if (b->game_buttons_first && b->controller)
         for (int i = 0; i < kRuiGbaPadSpec.count && i < 20; ++i)
             if ((b->pad_buttons[i] >= 0 && source == 1 + b->pad_buttons[i]) ||
@@ -1230,6 +1235,7 @@ void draw_engine_long_press(Backend* b, HostOverlay& ov) {
 void save_touch_config(const Backend* b) {
     if (b->touch_config_dir.empty()) return;
     const std::string path = b->touch_config_dir + "/config.ini";
+    if (!can_rewrite(path)) return;
     std::vector<std::string> kept;
     {
         std::ifstream f(path);
@@ -1247,8 +1253,7 @@ void save_touch_config(const Backend* b) {
         }
     }
     while (!kept.empty() && kept.back().empty()) kept.pop_back();
-    std::ofstream f(path, std::ios::trunc);
-    if (!f) return;
+    std::ostringstream f;
     for (const auto& l : kept) f << l << "\n";
     if (!kept.empty()) f << "\n";
     f << "[Touch]\n";
@@ -1262,6 +1267,7 @@ void save_touch_config(const Backend* b) {
         f << "\n[Audio]\n";
         f << "enhanced = " << (b->audio_enhanced ? 1 : 0) << "\n";
     }
+    replace_file(path, f.str());
 }
 
 // GBA KEYINPUT bit order: 0=A 1=B 2=Sel 3=Sta 4=Right 5=Left 6=Up 7=Down 8=R 9=L.
@@ -1525,6 +1531,15 @@ void draw_host_chrome(Backend* b, HostOverlay& ov, bool menu_open) {
 void render_host_layers(Backend* b) {
 #if defined(GBARECOMP_RUNTIME_UI)
     const bool menu_open = runtime_menu_open(b);
+    // ImGui also saw the keys and clicks meant for the game: the menu must not act on them.
+    if (menu_open && !b->menu_was_drawn && b->runtime_imgui_ready) {
+        ImGui::SetCurrentContext(b->runtime_imgui_context);
+        ImGuiIO& io = ImGui::GetIO();
+        io.ClearEventsQueue();
+        io.ClearInputKeys();
+        io.ClearInputMouse();
+    }
+    b->menu_was_drawn = menu_open;
 #else
     const bool menu_open = false;
 #endif
@@ -1781,7 +1796,7 @@ bool runtime_ui_event(Backend* b, const SDL_Event& e) {
             return true;
         }
     }
-    if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE &&
+    if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE &&
         !recomp_runtime_ui_is_open(ui)) {
         recomp_runtime_ui_open(ui);
         return true;
@@ -3892,6 +3907,11 @@ HostWindow::Events HostWindow::pump() {
 #endif
     }
 #if defined(GBARECOMP_RUNTIME_UI)
+    // Nothing reads this queue while the menu is closed, and it would grow all game long.
+    if (b->runtime_imgui_ready && !runtime_menu_open(b)) {
+        ImGui::SetCurrentContext(b->runtime_imgui_context);
+        ImGui::GetIO().ClearEventsQueue();
+    }
 #if defined(GBARECOMP_GBA_PAD_BINDS)
     update_capture(b);
 #endif

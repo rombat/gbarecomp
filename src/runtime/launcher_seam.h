@@ -39,6 +39,7 @@
 
 #include "runtime.h"
 #include "player_config.h"
+#include "ini_file.h"
 #include "launcher_input_cache.h"
 #include "rom_input.h"
 #include "multiplayer_launch.h"
@@ -488,6 +489,9 @@ inline void seam_config_load(const std::string& path, SeamConfig* c) {
 // Rewrite ONLY the [Launcher] section of config.ini, preserving every other
 // line (notably [KeyMap], which the launcher's hotkey editor edits in place).
 inline void seam_config_save(const std::string& path, const SeamConfig& c) {
+    if (!gbarecomp::can_rewrite(path)) {
+        std::fprintf(stderr,"[gbarecomp:launcher-profile] save path=\"%s\" written=0\n",path.c_str());return;
+    }
     std::vector<std::string> lines;
     {
         std::ifstream f(path);
@@ -510,10 +514,7 @@ inline void seam_config_save(const std::string& path, const SeamConfig& c) {
     }
     while (!kept.empty() && kept.back().empty()) kept.pop_back();
 
-    std::ofstream f(path, std::ios::trunc);
-    if (!f) {
-        std::fprintf(stderr,"[gbarecomp:launcher-profile] save path=\"%s\" written=0\n",path.c_str());return;
-    }
+    std::ostringstream f;
     for (const auto& l : kept) f << l << "\n";
     if (!kept.empty()) f << "\n";
     f << "[Launcher]\n";
@@ -544,8 +545,8 @@ inline void seam_config_save(const std::string& path, const SeamConfig& c) {
     f << "assist_fast_pad = " << c.assist_fast_pad << "\n";
     f << "rom_patch_enabled = " << c.rom_patch_enabled << "\n";
     f << "rom_patch_path = " << c.rom_patch_path << "\n";
-    f.flush();
-    std::fprintf(stderr,"[gbarecomp:launcher-profile] save path=\"%s\" written=%d volume=%d fullscreen=%d\n",path.c_str(),f.good()?1:0,c.volume,c.fullscreen);
+    const bool written = gbarecomp::replace_file(path, f.str());
+    std::fprintf(stderr,"[gbarecomp:launcher-profile] save path=\"%s\" written=%d volume=%d fullscreen=%d\n",path.c_str(),written?1:0,c.volume,c.fullscreen);
 }
 
 // ---- config.ini [Solar] ------------------------------------------------------

@@ -19,7 +19,7 @@
 //
 // Record format (text, one record per line; see docs/DIAGNOSTIC_REPLAY.md):
 //   GBARECOMP-REPLAY 1
-//   BUILD <engine revision> <executable hash> <title>
+//   BUILD <engine revision> <executable hash>[+<program file hash>] <title>
 //   ROM <sha1>
 //   SEGMENT <n> <unix time>
 //   S <offset> <size> <hash> <kind>   checkpoint in <file>.state

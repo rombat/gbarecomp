@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 #include "gba_high_resolution.h"
 
@@ -126,6 +127,19 @@ public:
     // Attach the capability-only shared model. HostWindow presents it through
     // Dear ImGui's SDL_Renderer2 backend over the existing game renderer.
     void set_runtime_ui(RecompRuntimeUi* ui);
+    // Menu items this window owns: `input.*` (menu_bindings.inc) and the screen
+    // model. Each returns false for a key it doesn't know. Changes are saved.
+    bool menu_get(const char* key, int* value) const;
+    bool menu_set(const char* key, int value);
+    bool menu_text(const char* key, std::string* text) const;
+    bool menu_action(const char* key);
+    bool menu_enabled(const char* key) const;  // true for a key it doesn't know
+    // A controller source that is a game button doesn't fast-forward too. Each
+    // controller has its own buttons, but there is one fast-forward for all.
+    void set_game_buttons_first(bool first);
+    // One value of config.ini. Empty when it isn't there.
+    std::string saved_setting(const char* section, const char* key) const;
+    void save_setting(const char* section, const char* key, const std::string& value);
 #endif
     // ---- touch (touch_input.h) ---------------------------------------------
     // `policy` = the game consumes touch through RunOptions::input_frame;

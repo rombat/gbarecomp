@@ -34,6 +34,7 @@
 #include "host_overlay.h"
 #include "presentation_layout.h"
 #include "presentation_settings.h"
+#include "ini_file.h"
 #include "touch_input.h"
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "recomp_runtime_ui.h"
@@ -510,6 +511,7 @@ struct Backend {
     bool scanlines = false;
     int scanline_strength = 35;
     std::string launcher_config_path;
+    std::string keybinds_path;
     bool sharp_filter = false;
 
     // ---- rebindable input (see HostWindow::load_input_config) --------------
@@ -535,11 +537,23 @@ struct Backend {
     };
     bool         assist_tools = true;
     int          assist_fast_forward_multiplier = 4;
+    bool         game_buttons_first = false;
     bool         assist_rewind_was_down = false;
     Uint32       assist_rewind_repeat_at = 0;
     int          scale = 3;             // current integer window scale
     int          fullscreen = 0;        // 0 windowed, 1 borderless, 2 exclusive
     int          volume = 100;          // 0..100 gain on pushed samples
+    bool         muted = false;
+    int          screen_model = 0;      // runtime::ScreenKind
+#if defined(GBARECOMP_RUNTIME_UI)
+    // Remapping from the menu (menu_bindings.inc).
+    std::string  capture_key;           // the item waiting for a press, or empty
+    Uint32       capture_until = 0;
+    Uint32       capture_axes_held = 0; // tilted since before the wait
+    SDL_Scancode capture_key_held = SDL_SCANCODE_UNKNOWN;
+    std::vector<SDL_GameController*> capture_controllers;
+    uint16_t     menu_keys_held = 0;    // GBA buttons still held since the menu closed
+#endif
     std::vector<int16_t> output_buf;    // filtered and scaled host samples
     AudioDcBlocker dc_blocker;
     // FPS readout (DisplayPerf hotkey): presents/sec in the title bar and on screen.
@@ -592,6 +606,20 @@ void load_controller_bindings(Backend* b) {
 }
 #endif
 
+constexpr int kFastForward = 1;  // assist_key and assist_pad index
+
+int fast_forward_source(const Backend* b) {
+    const int source = b->assist_pad[kFastForward];
+#if defined(GBARECOMP_GBA_PAD_BINDS)
+    if (b->game_buttons_first && b->controller)
+        for (int i = 0; i < kRuiGbaPadSpec.count && i < 20; ++i)
+            if ((b->pad_buttons[i] >= 0 && source == 1 + b->pad_buttons[i]) ||
+                (b->pad_axes[i] >= 0 && source == assist_pad_axis(b->pad_axes[i], b->pad_axis_dirs[i] > 0)))
+                return 0;
+#endif
+    return source;
+}
+
 bool open_game_controller(Backend* b, int device_index) {
     if (!b || b->controller || device_index < 0 ||
         !SDL_IsGameController(device_index))
@@ -599,13 +627,6 @@ bool open_game_controller(Backend* b, int device_index) {
 
     SDL_GameController* controller = SDL_GameControllerOpen(device_index);
     if (!controller) return false;
-#if defined(GBARECOMP_GBA_PAD_BINDS)
-    if(!b->preferred_pad_guid.empty()) {
-        char guid[40];SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(
-            SDL_GameControllerGetJoystick(controller)),guid,sizeof(guid));
-        if(b->preferred_pad_guid!=guid) {SDL_GameControllerClose(controller);return false;}
-    }
-#endif
     b->controller = controller;
     SDL_Joystick* joystick = SDL_GameControllerGetJoystick(controller);
     b->controller_id = joystick ? SDL_JoystickInstanceID(joystick) : -1;
@@ -629,11 +650,25 @@ bool open_game_controller(Backend* b, int device_index) {
     return true;
 }
 
-void open_first_game_controller(Backend* b) {
-    if (!b || b->controller) return;
-    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+// The controller the player chose when it's plugged in, any other one otherwise.
+void choose_game_controller(Backend* b) {
+    if (!b) return;
+#if defined(GBARECOMP_GBA_PAD_BINDS)
+    for (int i = 0; !b->preferred_pad_guid.empty() && i < SDL_NumJoysticks(); ++i) {
+        char guid[40] = {};
+        SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(i), guid, sizeof(guid));
+        if (b->preferred_pad_guid != guid) continue;
+        if (b->controller) {
+            SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(
+                SDL_GameControllerGetJoystick(b->controller)), guid, sizeof(guid));
+            if (b->preferred_pad_guid == guid) return;
+            close_game_controller(b);
+        }
         if (open_game_controller(b, i)) return;
     }
+#endif
+    for (int i = 0; !b->controller && i < SDL_NumJoysticks(); ++i)
+        open_game_controller(b, i);
 }
 
 void open_device_gyro(Backend* b) {
@@ -1379,6 +1414,16 @@ runtime::ColorSettings resolve_color_settings(const char* toml_screen) {
     return s;
 }
 
+void build_color_lut(Backend* b, const runtime::ColorSettings& settings) {
+    auto upload_order = runtime::UploadPixelOrder::Rgb24;
+    if (b->texture_format == SDL_PIXELFORMAT_ARGB8888) upload_order = runtime::UploadPixelOrder::Argb8888;
+    else if (b->texture_format == SDL_PIXELFORMAT_ABGR8888) upload_order = runtime::UploadPixelOrder::Abgr8888;
+    b->color_lut = std::make_unique<runtime::ColorLut>(settings, upload_order);
+    b->screen_model = static_cast<int>(settings.screen);
+    if (!b->color_lut->is_passthrough())
+        b->graded_fb.resize(static_cast<std::size_t>(b->base_w) * b->base_h * 3);
+}
+
 // SDL audio pull callback: render exactly `len` bytes of device-rate stereo S16
 // from the bridge ring. The bridge emits faded silence (not raw zeros) before
 // prime / on underrun, so a momentarily-starved producer no longer clicks.
@@ -1779,6 +1824,7 @@ bool runtime_ui_event(Backend* b, const SDL_Event& e) {
         e.key.keysym.scancode == SDL_SCANCODE_AC_BACK &&
         !recomp_runtime_ui_is_open(ui))
         return false;
+    const bool was_open = recomp_runtime_ui_is_open(ui) != 0;
     RecompRuntimeUiInput input;
     bool mapped = true;
     const int pressed = e.type == SDL_KEYDOWN || e.type == SDL_CONTROLLERBUTTONDOWN;
@@ -1826,8 +1872,12 @@ bool runtime_ui_event(Backend* b, const SDL_Event& e) {
     }
     if (mapped && recomp_runtime_ui_is_open(ui))
         recomp_runtime_ui_handle_input(ui, input, pressed, repeat);
-    return recomp_runtime_ui_is_open(ui) || mapped;
+    return was_open;
 }
+#endif
+
+#if defined(GBARECOMP_RUNTIME_UI) && defined(GBARECOMP_GBA_PAD_BINDS)
+#include "menu_bindings.inc"
 #endif
 
 }  // namespace
@@ -2208,7 +2258,7 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
     }
 #endif
 
-    open_first_game_controller(b);
+    choose_game_controller(b);
     open_device_gyro(b);
 
     // The host device receives stereo S16. Both playback modes convert from
@@ -2274,12 +2324,7 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
         }
     }
 
-    auto upload_order = runtime::UploadPixelOrder::Rgb24;
-    if (b->texture_format == SDL_PIXELFORMAT_ARGB8888) upload_order = runtime::UploadPixelOrder::Argb8888;
-    else if (b->texture_format == SDL_PIXELFORMAT_ABGR8888) upload_order = runtime::UploadPixelOrder::Abgr8888;
-    b->color_lut = std::make_unique<runtime::ColorLut>(resolve_color_settings(screen), upload_order);
-    if (!b->color_lut->is_passthrough())
-        b->graded_fb.resize(static_cast<std::size_t>(base_w) * base_h * 3);
+    build_color_lut(b, resolve_color_settings(screen));
 
     impl_ = b;
     open_ = true;
@@ -2306,7 +2351,7 @@ void HostWindow::push_audio_stereo_block(const int16_t* samples, std::size_t cou
     // Host output only: captures and guest state keep the exact mix. Also applies
     // the volume (launcher setting + VolumeUp/Down hotkeys) before the bridge.
     b->output_buf.resize(count * 2);
-    b->dc_blocker.process(samples, count, rate, b->volume, b->output_buf.data());
+    b->dc_blocker.process(samples, count, rate, b->muted ? 0 : b->volume, b->output_buf.data());
     samples = b->output_buf.data();
 
     if (b->audio_direct) {
@@ -2607,6 +2652,9 @@ void HostWindow::close() {
     log_session_health(b, "exit");
     if (b->bridge_ready) rab_free(&b->bridge);
     if (b->audio_mtx) SDL_DestroyMutex(b->audio_mtx);
+#if defined(GBARECOMP_RUNTIME_UI)
+    for (SDL_GameController* controller : b->capture_controllers) SDL_GameControllerClose(controller);
+#endif
     close_game_controller(b);
     if (b->device_gyro) SDL_SensorClose(b->device_gyro);
 #if defined(__ANDROID__)
@@ -3043,6 +3091,7 @@ void HostWindow::load_input_config(const char* dir,
     b->input_config_dir=dir;load_controller_bindings(b);
 #endif
 
+    b->keybinds_path = keybinds_path;
     // keybinds.ini [player1] (recomp-ui generic format, scancode names).
     ini_scan_section(keybinds_path.c_str(), "player1",
                      [b](const char* key, const char* val) {
@@ -3088,13 +3137,7 @@ void HostWindow::load_input_config(const char* dir,
 #endif
     });
 #if defined(GBARECOMP_GBA_PAD_BINDS)
-    if(!b->preferred_pad_guid.empty() && b->controller) {
-        char guid[40];SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(
-            SDL_GameControllerGetJoystick(b->controller)),guid,sizeof(guid));
-        if(b->preferred_pad_guid!=guid) close_game_controller(b);
-    }
-    if(!b->controller) for(int i=0;i<SDL_NumJoysticks();++i)
-        if(open_game_controller(b,i))break;
+    choose_game_controller(b);
 #endif
 }
 
@@ -3230,13 +3273,13 @@ int HostWindow::scanline_strength() const {
 void HostWindow::set_audio_enabled(bool enabled) {
     if (!open_ || !impl_) return;
     auto* b = static_cast<Backend*>(impl_);
-    if (b->audio_dev) SDL_PauseAudioDevice(b->audio_dev, enabled ? 0 : 1);
+    b->muted = !enabled;
 }
 
 bool HostWindow::audio_enabled() const {
     if (!open_ || !impl_) return false;
     auto* b = static_cast<const Backend*>(impl_);
-    return b->audio_dev && SDL_GetAudioDeviceStatus(b->audio_dev) == SDL_AUDIO_PLAYING;
+    return b->audio_dev && !b->muted;
 }
 
 void HostWindow::set_resize_driven_view(bool enabled) {
@@ -3258,6 +3301,99 @@ void HostWindow::set_resize_driven_view(bool enabled) {
 void HostWindow::set_runtime_ui(RecompRuntimeUi* ui) {
     if (!open_ || !impl_) return;
     static_cast<Backend*>(impl_)->runtime_ui = ui;
+}
+
+namespace {
+constexpr const char* kScreenModelKey = "graphics.screen_model";
+constexpr const char* kDeadzoneKey = "input.controller_deadzone";
+constexpr const char* kScreenModelNames[] = {"raw", "unlit", "frontlit", "backlit", "classic"};
+}  // namespace
+
+bool HostWindow::menu_get(const char* key, int* value) const {
+    if (!open_ || !impl_ || !key || !value) return false;
+    const auto* b = static_cast<const Backend*>(impl_);
+    if (std::strcmp(key, kScreenModelKey) == 0) {
+        *value = b->screen_model;
+        return true;
+    }
+#if defined(GBARECOMP_GBA_PAD_BINDS)
+    if (std::strcmp(key, kDeadzoneKey) == 0) {
+        *value = rui_pad_binds_deadzone(&kRuiGbaPadSpec, pad_binds_path(b).c_str(),
+                                        pad_guid(b->controller).c_str());
+        return true;
+    }
+#endif
+    return false;
+}
+
+bool HostWindow::menu_set(const char* key, int value) {
+    if (!open_ || !impl_ || !key) return false;
+    auto* b = static_cast<Backend*>(impl_);
+    if (std::strcmp(key, kScreenModelKey) == 0) {
+        if (value < 0 || value >= int(std::size(kScreenModelNames))) return false;
+        runtime::ColorSettings settings;
+        settings.screen = static_cast<runtime::ScreenKind>(value);
+        build_color_lut(b, settings);
+        save_setting("Launcher", "screen", kScreenModelNames[value]);
+        return true;
+    }
+#if defined(GBARECOMP_GBA_PAD_BINDS)
+    if (std::strcmp(key, kDeadzoneKey) == 0 && b->controller) {
+        rui_pad_binds_remember(&kRuiGbaPadSpec, pad_binds_path(b).c_str(), pad_guid(b->controller).c_str(),
+                               SDL_GameControllerName(b->controller), value);
+        load_controller_bindings(b);
+        return true;
+    }
+#endif
+    return false;
+}
+
+bool HostWindow::menu_text(const char* key, std::string* text) const {
+#if defined(GBARECOMP_GBA_PAD_BINDS)
+    if (open_ && impl_ && key && text && bind_target(key).kind != BindTarget::None) {
+        *text = binding_text(static_cast<const Backend*>(impl_), key);
+        return true;
+    }
+#endif
+    return false;
+}
+
+bool HostWindow::menu_action(const char* key) {
+#if defined(GBARECOMP_GBA_PAD_BINDS)
+    if (!open_ || !impl_ || !key) return false;
+    auto* b = static_cast<Backend*>(impl_);
+    if (bind_target(key).kind == BindTarget::None) return reset_bindings(b, key);
+    begin_capture(b, key);
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool HostWindow::menu_enabled(const char* key) const {
+    if (!open_ || !impl_ || !key) return true;
+    const bool controller_row = std::strncmp(key, "input.controller", 16) == 0 ||
+                                std::strcmp(key, "input.reset_controller") == 0;
+    return !controller_row || static_cast<const Backend*>(impl_)->controller;
+}
+
+void HostWindow::set_game_buttons_first(bool first) {
+    if (open_ && impl_) static_cast<Backend*>(impl_)->game_buttons_first = first;
+}
+
+std::string HostWindow::saved_setting(const char* section, const char* key) const {
+    std::string found;
+    if (open_ && impl_)
+        ini_scan_section(static_cast<const Backend*>(impl_)->launcher_config_path.c_str(), section,
+                         [&](const char* name, const char* value) {
+            if (SDL_strcasecmp(name, key) == 0) found = value;
+        });
+    return found;
+}
+
+void HostWindow::save_setting(const char* section, const char* key, const std::string& value) {
+    if (open_ && impl_)
+        save_ini_value(static_cast<Backend*>(impl_)->launcher_config_path, section, key, value);
 }
 #endif
 
@@ -3495,6 +3631,9 @@ HostWindow::Events HostWindow::pump() {
     Events ev{};
     if (!open_) { ev.quit = true; return ev; }
     auto* b = static_cast<Backend*>(impl_);
+#if defined(GBARECOMP_RUNTIME_UI)
+    const bool menu_was_open = runtime_menu_open(b);
+#endif
 
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -3538,6 +3677,9 @@ HostWindow::Events HostWindow::pump() {
             ImGui::SetCurrentContext(b->runtime_imgui_context);
             ImGui_ImplSDL2_ProcessEvent(&e);
         }
+#if defined(GBARECOMP_GBA_PAD_BINDS)
+        if (capture_event(b, e)) continue;
+#endif
         if (runtime_ui_event(b, e)) continue;
 #ifdef GBA_CAMERA_INPUT
         if (!runtime_menu_open(b)) recomp_camera_event(&e,b->controller_id);
@@ -3555,12 +3697,12 @@ HostWindow::Events HostWindow::pump() {
             ev.terminating = true;
             ev.quit = true;
         } else if (e.type == SDL_CONTROLLERDEVICEADDED) {
-            if (!b->controller) open_game_controller(b, e.cdevice.which);
+            choose_game_controller(b);
         } else if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
             if (b->controller &&
                 e.cdevice.which == b->controller_id) {
                 close_game_controller(b);
-                open_first_game_controller(b);
+                choose_game_controller(b);
             }
         } else if (e.type == SDL_WINDOWEVENT &&
                    e.window.event == SDL_WINDOWEVENT_CLOSE) {
@@ -3750,6 +3892,9 @@ HostWindow::Events HostWindow::pump() {
 #endif
     }
 #if defined(GBARECOMP_RUNTIME_UI)
+#if defined(GBARECOMP_GBA_PAD_BINDS)
+    update_capture(b);
+#endif
     runtime_ui_repeat(b);
 #endif
 
@@ -3818,6 +3963,10 @@ HostWindow::Events HostWindow::pump() {
     }
     ev.keyinput = keys;
 #if defined(GBARECOMP_RUNTIME_UI)
+    // The button that closes the menu isn't for the game: wait for its release.
+    const uint16_t pressed = static_cast<uint16_t>(~keys & 0x03FFu);
+    b->menu_keys_held = menu_was_open ? pressed : b->menu_keys_held & pressed;
+    ev.keyinput |= b->menu_keys_held;
     if (b->runtime_ui && recomp_runtime_ui_is_open(b->runtime_ui))
         ev.keyinput = 0x03FFu;
     // The Select+Start chord was for the menu: keep both from the game until
@@ -3894,7 +4043,7 @@ HostWindow::Events HostWindow::pump() {
     // immediately without HostWindow carrying a stale copy of that live state.
     const SDL_Scancode fast_sc = b->assist_key[1];
     if ((fast_sc > SDL_SCANCODE_UNKNOWN && fast_sc < SDL_NUM_SCANCODES &&
-         ks[fast_sc]) || assist_pad_down(b->controller, b->assist_pad[1]))
+         ks[fast_sc]) || assist_pad_down(b->controller, fast_forward_source(b)))
         ev.fast_forward = true;
 
     const SDL_Scancode rewind_sc = b->assist_key[0];
@@ -3984,6 +4133,14 @@ bool HostWindow::audio_enabled() const { return false; }
 void HostWindow::set_resize_driven_view(bool /*enabled*/) {}
 #if defined(GBARECOMP_RUNTIME_UI)
 void HostWindow::set_runtime_ui(RecompRuntimeUi* /*ui*/) {}
+bool HostWindow::menu_get(const char*, int*) const { return false; }
+bool HostWindow::menu_set(const char*, int) { return false; }
+bool HostWindow::menu_text(const char*, std::string*) const { return false; }
+bool HostWindow::menu_action(const char*) { return false; }
+bool HostWindow::menu_enabled(const char*) const { return true; }
+void HostWindow::set_game_buttons_first(bool) {}
+std::string HostWindow::saved_setting(const char*, const char*) const { return {}; }
+void HostWindow::save_setting(const char*, const char*, const std::string&) {}
 #endif
 void HostWindow::configure_touch(bool /*policy*/, std::uint32_t /*claims*/,
                                  int /*pad_default*/, bool /*emulate_touch*/) {}

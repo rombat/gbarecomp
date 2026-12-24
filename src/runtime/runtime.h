@@ -304,6 +304,13 @@ struct RunOptions {
     // thread between frames, never mid-frame.
     const void* ui_extra_items      = nullptr;
     std::size_t ui_extra_item_count = 0;
+    // Replaces the whole menu, ui_extra_items included: the title picks the rows,
+    // their order and their words. The engine keys keep working (see runtime.cpp,
+    // HostWindow::menu_get and menu_bindings.inc).
+    const void* ui_menu_items      = nullptr;
+    std::size_t ui_menu_item_count = 0;
+    // Holds the game while the menu is open.
+    bool ui_menu_pauses_game = false;
     int (*ui_get)(const char* key, int* value_out) = nullptr;
     int (*ui_set)(const char* key, int value)      = nullptr;
     int (*ui_action)(const char* key)              = nullptr;

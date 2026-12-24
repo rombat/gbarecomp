@@ -290,6 +290,7 @@ struct Args {
 #define GBARECOMP_UI_KEY_AUDIO_ENHANCED  "audio.enhanced"
 #define GBARECOMP_UI_KEY_SCANLINES "graphics.scanlines"
 #define GBARECOMP_UI_KEY_SCANLINE_STRENGTH "graphics.scanline_strength"
+#define GBARECOMP_UI_KEY_RECORDING "diagnostics.recording"
 
 struct RuntimeUiContext {
     HostWindow* window = nullptr;
@@ -307,7 +308,7 @@ struct RuntimeUiContext {
     int pending_load_slot = 0;
     bool pending_rewind = false;
     bool pending_quit = false;
-    std::chrono::steady_clock::time_point quit_confirmation_until{};
+    bool recording = true;  // the saved choice, read at the next start
     bool assist_tools_exposed = false;
     bool assist_tools_enabled = true;
     bool fast_forward_latched = false;
@@ -348,9 +349,33 @@ int runtime_ui_get(void* opaque, const RecompRuntimeUiItem* item, int* out) {
              c->gyro_sensitivity)
         *out = static_cast<int>(std::lround(*c->gyro_sensitivity * 100.0f));
 #endif
+    else if (std::strcmp(item->key, GBARECOMP_UI_KEY_RECORDING) == 0) *out = c->recording;
+    else if (c->window->menu_get(item->key, out)) return 1;
     else if (c->opts && c->opts->ui_get) return c->opts->ui_get(item->key, out);
     else return 0;
     return 1;
+}
+
+// Keeps a display or sound choice for the next start.
+void save_ui_setting(const RuntimeUiContext& c, const char* key) {
+    static constexpr struct { const char *key, *section, *name; } saved[] = {
+        {RECOMP_RUNTIME_UI_KEY_FULLSCREEN, "Launcher", "fullscreen"},
+        {RECOMP_RUNTIME_UI_KEY_WINDOW_SCALE, "Launcher", "scale"},
+        {RECOMP_RUNTIME_UI_KEY_LINEAR_FILTER, "Launcher", "linear_filter"},
+        {RECOMP_RUNTIME_UI_KEY_VOLUME, "Launcher", "volume"},
+        // The launcher rewrites its own section without the keys it doesn't know.
+        {RECOMP_RUNTIME_UI_KEY_AUDIO, "Menu", "sound"},
+        {GBARECOMP_UI_KEY_FPS, "Menu", "show_fps"},
+        {GBARECOMP_UI_KEY_RECORDING, "Diagnostics", "replay_capture"},
+    };
+    for (const auto& setting : saved) {
+        if (std::strcmp(setting.key, key) != 0) continue;
+        RecompRuntimeUiItem item{};
+        item.key = key;
+        int value = 0;
+        if (runtime_ui_get(const_cast<RuntimeUiContext*>(&c), &item, &value))
+            c.window->save_setting(setting.section, setting.name, std::to_string(value));
+    }
 }
 
 int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
@@ -402,8 +427,11 @@ int runtime_ui_set(void* opaque, const RecompRuntimeUiItem* item, int value) {
         *c->gyro_sensitivity =
             std::clamp(static_cast<float>(value) / 100.0f, 0.25f, 4.0f);
 #endif
+    else if (std::strcmp(item->key, GBARECOMP_UI_KEY_RECORDING) == 0) c->recording = value != 0;
+    else if (c->window->menu_set(item->key, value)) return 1;
     else if (c->opts && c->opts->ui_set) return c->opts->ui_set(item->key, value);
     else return 0;
+    save_ui_setting(*c, item->key);
     return 1;
 }
 
@@ -433,16 +461,15 @@ int runtime_ui_action(void* opaque, const RecompRuntimeUiItem* item) {
         return 1;
     }
     if (std::strcmp(item->key, GBARECOMP_UI_KEY_QUIT) == 0) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now > c->quit_confirmation_until) {
-            c->quit_confirmation_until = now + std::chrono::seconds(3);
-            return 1;
-        }
-        c->quit_confirmation_until = {};
+        if (!recomp_runtime_ui_confirm(c->ui, item, "Press again to quit")) return 0;
         c->pending_quit = true;
         recomp_runtime_ui_close(c->ui);
         return 1;
     }
+    if (std::strncmp(item->key, "input.reset_", 12) == 0 &&
+        !recomp_runtime_ui_confirm(c->ui, item, "Press again to reset"))
+        return 0;
+    if (c->window && c->window->menu_action(item->key)) return 1;
     if (c->opts && c->opts->ui_action) return c->opts->ui_action(item->key);
     return 0;
 }
@@ -452,6 +479,11 @@ int runtime_ui_get_text(void* opaque, const RecompRuntimeUiItem* item,
                         char* buf, std::size_t buf_size) {
     auto* c = static_cast<RuntimeUiContext*>(opaque);
     if (!c || !item || !buf || buf_size == 0) return 0;
+    std::string text;
+    if (c->window && c->window->menu_text(item->key, &text)) {
+        std::snprintf(buf, buf_size, "%s", text.c_str());
+        return 1;
+    }
     if (c->opts && c->opts->ui_get_text)
         return c->opts->ui_get_text(item->key, buf, buf_size);
     return 0;
@@ -472,6 +504,11 @@ int runtime_ui_enabled(void* opaque, const RecompRuntimeUiItem* item) {
     if (!c || !item) return 1;
     if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_WINDOW_SCALE) == 0)
         return c->window->fullscreen() == 0;
+    if (std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_LINEAR_FILTER) == 0)
+        return !c->window->integer_scale();
+    if (std::strcmp(item->key, GBARECOMP_UI_KEY_SCANLINE_STRENGTH) == 0)
+        return c->window->scanlines();
+    if (!c->window->menu_enabled(item->key)) return 0;
     if (c->assist_tools_exposed &&
         std::strcmp(item->key, GBARECOMP_UI_KEY_ASSIST_ENABLED) != 0 &&
         (std::strncmp(item->key, "assist.", 7) == 0 ||
@@ -3438,12 +3475,18 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     }
 #endif
 #endif
+    auto guest_held = [&]() {
+#if defined(GBARECOMP_RUNTIME_UI)
+        if (opts.ui_menu_pauses_game && recomp_runtime_ui_is_open(runtime_ui_context.ui)) return true;
+#endif
+        return host_paused;
+    };
     auto present_live_frame = [&]() {
         ppu.set_internal_resolution(args.internal_resolution, opts.high_resolution_affine_provider);
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)
         sync_native_draw();
         auto frame=ppu.native_draw_frame();
-        if (!frame && (host_paused || opts.camera_zoom_feature)) {
+        if (!frame && (guest_held() || opts.camera_zoom_feature)) {
             frame=ppu.native_snapshot(bus.io().read16(0x000),bus.io().raw(),
                 bus.vram_read_view().data(),bus.oam_ptr(),bus.pal_ptr());
         }
@@ -3454,7 +3497,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 MotionHistory current;
                 // Offline capture records each display sample without sleeping.
                 const bool capturing = gbarecomp::capture::requested();
-                if (pacer && (capturing || !pacer->uncapped()) && !host_paused &&
+                if (pacer && (capturing || !pacer->uncapped()) && !guest_held() &&
                     win.drawable_size(&current.width, &current.height))
                     current.scene = opts.motion_scene(bus.ewram_ptr());
                 if (current.scene) {
@@ -3816,6 +3859,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         win.set_fps_readout(opts.show_fps_by_default);
 #if defined(GBARECOMP_RUNTIME_UI)
         runtime_ui_context.window = &win;
+        if (const auto saved = win.saved_setting("Menu", "show_fps"); !saved.empty())
+            win.set_fps_readout(saved != "0");
+        if (win.saved_setting("Menu", "sound") == "0") win.set_audio_enabled(false);
+        const auto saved_recording = win.saved_setting("Diagnostics", "replay_capture");
+        runtime_ui_context.recording =
+            saved_recording.empty() ? opts.diagnostic_replay_default : saved_recording != "0";
         runtime_ui_context.audio = &bus.audio();
         runtime_ui_context.gyro_sensitivity = &args.gyro_sensitivity;
         runtime_ui_context.assist_tools_exposed = opts.expose_assist_tools;
@@ -4057,8 +4106,25 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         runtime_ui_config.extra_items      = runtime_ui_extras.data();
         runtime_ui_config.extra_item_count = runtime_ui_extras.size();
 
-        runtime_ui_context.ui =
-            recomp_runtime_ui_create_standard(&runtime_ui_config);
+        if (opts.ui_menu_items) {
+            win.set_game_buttons_first(true);
+            const auto* rows = static_cast<const RecompRuntimeUiItem*>(opts.ui_menu_items);
+            runtime_ui_extras.clear();
+            for (std::size_t i = 0; i < opts.ui_menu_item_count; ++i)
+                if (bus.audio().shadow_available() ||
+                    std::strcmp(rows[i].key, GBARECOMP_UI_KEY_AUDIO_ENHANCED) != 0)
+                    runtime_ui_extras.push_back(rows[i]);
+            RecompRuntimeUiConfig menu = runtime_ui_config.menu;
+            menu.subtitle = "Settings";
+            menu.accept_label = "A / Enter";
+            menu.back_label = "B / Esc";
+            menu.items = runtime_ui_extras.data();
+            menu.item_count = runtime_ui_extras.size();
+            runtime_ui_context.ui = recomp_runtime_ui_create(&menu);
+        } else {
+            runtime_ui_context.ui =
+                recomp_runtime_ui_create_standard(&runtime_ui_config);
+        }
         win.set_runtime_ui(runtime_ui_context.ui);
 #endif
         sync_resize_driven_view();
@@ -4554,14 +4620,23 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             // launched windowed (args.fullscreen == 0) defaults its on-mode
             // to borderless (1); a session launched into a specific mode
             // toggles back into that same mode.
+            if (win.fullscreen()) args.fullscreen = win.fullscreen();  // the menu may have changed it
             const int on_mode = args.fullscreen ? args.fullscreen : 1;
             win.set_fullscreen(win.fullscreen() ? 0 : on_mode);
         }
         if (ev.window_bigger)  win.adjust_scale(+1);
-        if (ev.window_smaller) win.adjust_scale(-1);
+        // A title's own menu doesn't fit in a window of 240x160.
+        if (ev.window_smaller && (!opts.ui_menu_items || win.window_scale() > 2)) win.adjust_scale(-1);
         if (ev.volume_up)   win.set_volume(win.volume() + 10);
         if (ev.volume_down) win.set_volume(win.volume() - 10);
         if (ev.toggle_fps)  win.set_fps_readout(!win.fps_readout());
+#if defined(GBARECOMP_RUNTIME_UI)
+        if (ev.toggle_fullscreen) save_ui_setting(runtime_ui_context, RECOMP_RUNTIME_UI_KEY_FULLSCREEN);
+        if (ev.window_bigger || ev.window_smaller)
+            save_ui_setting(runtime_ui_context, RECOMP_RUNTIME_UI_KEY_WINDOW_SCALE);
+        if (ev.volume_up || ev.volume_down) save_ui_setting(runtime_ui_context, RECOMP_RUNTIME_UI_KEY_VOLUME);
+        if (ev.toggle_fps) save_ui_setting(runtime_ui_context, GBARECOMP_UI_KEY_FPS);
+#endif
         if (ev.toggle_pause) {
             host_paused = !host_paused;
             // Realign the pacer on unpause so it doesn't burn the
@@ -4642,7 +4717,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                              "failed: %s\n", ev.load_slot, e.c_str());
             }
         }
-        bool rewind_requested = ev.rewind;
+        bool rewind_requested = ev.rewind && rewind_capacity;
 #if defined(GBARECOMP_RUNTIME_UI)
         rewind_requested = rewind_requested ||
                            runtime_ui_context.pending_rewind;
@@ -4790,7 +4865,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     };
     auto service_host_pause = [&]() {
         bool waited = false;
-        while (!host_quit && args.window && (host_paused
+        while (!host_quit && args.window && (guest_held()
 #if defined(GBARECOMP_WEB_HOST)
                 || win.auto_paused()
 #endif

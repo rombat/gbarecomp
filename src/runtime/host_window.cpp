@@ -1448,13 +1448,22 @@ void gba_audio_callback(void* userdata, Uint8* stream, int len) {
 }
 
 #if defined(GBARECOMP_RUNTIME_UI)
-bool runtime_imgui_init(Backend* b) {
+bool runtime_imgui_init(Backend* b, const char* font) {
     IMGUI_CHECKVERSION();
     b->runtime_imgui_context = ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
     ImGui::StyleColorsDark();
+#if !defined(__ANDROID__)
+    // Twice as detailed as needed: the menu grows with the window.
+    std::error_code no_font;
+    if (font && std::filesystem::exists(font, no_font)) {
+        ImFontConfig config;
+        config.RasterizerDensity = 2.0f;
+        io.Fonts->AddFontFromFileTTF(font, 17.0f, &config);
+    }
+#endif
 #if defined(__ANDROID__)
     io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
     io.FontGlobalScale = 1.75f;
@@ -2264,7 +2273,7 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
 #endif
 
 #if defined(GBARECOMP_RUNTIME_UI)
-    if (!runtime_imgui_init(b)) {
+    if (!runtime_imgui_init(b, menu_font_)) {
         rp_sdl2_destroy(b->presentation);
         SDL_DestroyRenderer(b->renderer);
         SDL_DestroyWindow(b->window);

@@ -173,6 +173,9 @@ public:
     // 2 any. Must be set BEFORE open(); ignored on desktop.
     void set_orientation_policy(int policy) { orientation_policy_ = policy; }
 
+    // TTF file for the in-game menu. Must be set BEFORE open().
+    void set_menu_font(const char* path) { menu_font_ = path; }
+
     // Mobile lifecycle. pump() reports entering the background once; the
     // runtime then persists state and calls wait_for_foreground(), which
     // blocks (audio paused) until the app returns (true) or quits (false).
@@ -301,6 +304,7 @@ private:
     bool open_ = false;
     void* impl_ = nullptr;  // backend-specific opaque
     int orientation_policy_ = 0;
+    const char* menu_font_ = nullptr;
     bool direct_audio_ = false;
     bool prefer_gpu_hd_ = false;
 };

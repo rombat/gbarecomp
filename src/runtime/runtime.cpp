@@ -3727,6 +3727,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             opts.builtin_game_name && *opts.builtin_game_name
                 ? opts.builtin_game_name : GBARECOMP_WINDOW_TITLE;
         win.set_orientation_policy(static_cast<int>(opts.orientation));
+        win.set_menu_font(opts.ui_menu_font);
 #if defined(GBARECOMP_GPU_HD_EXPERIMENT)
         win.prefer_gpu_hd(true);
 #endif

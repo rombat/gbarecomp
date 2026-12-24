@@ -1176,7 +1176,8 @@ inline int gbarecomp_launcher_preboot(std::vector<std::string>& args,
     gbarecomp_seam::seam_assist_from_launcher(ls, cfg);
     cfg.rom_patch_enabled = ls.rom_patch_enabled ? 1 : 0;
     cfg.rom_patch_path = ls.rom_patch_path;
-    seam_config_save(config_path, cfg);
+    if (opts.launcher_edits_settings) seam_config_save(config_path, cfg);
+    else seam_config_load(config_path, &cfg);
     // Only rewrite [Solar] when this recomp-ui pin actually surfaced the panel;
     // otherwise the values never round-tripped through it and writing them back
     // would just churn the file the game owns.

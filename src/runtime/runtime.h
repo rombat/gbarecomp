@@ -314,6 +314,8 @@ struct RunOptions {
     // Smallest window the title's menu fits in, as a scale. Applies to the saved
     // scale and to the shortcut; the menu row has its own minimum.
     int min_window_scale = 1;
+    // TTF file of the menu, ImGui's built-in font by default. Desktop only.
+    const char* ui_menu_font = nullptr;
     int (*ui_get)(const char* key, int* value_out) = nullptr;
     int (*ui_set)(const char* key, int value)      = nullptr;
     int (*ui_action)(const char* key)              = nullptr;
@@ -426,6 +428,9 @@ struct RunOptions {
     void (*launcher_configure)(RecompLauncherCGameInfo&) = nullptr;
     // Asked when the player skips the launcher. True shows it for this start.
     bool (*launcher_required)() = nullptr;
+    // False when the launcher shows no setting. It then never writes config.ini,
+    // which a game may have changed while the launcher was open.
+    bool launcher_edits_settings = true;
 };
 
 // Read only the same config/region overlays and CLI save override as boot.

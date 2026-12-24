@@ -311,6 +311,9 @@ struct RunOptions {
     std::size_t ui_menu_item_count = 0;
     // Holds the game while the menu is open.
     bool ui_menu_pauses_game = false;
+    // Smallest window the title's menu fits in, as a scale. Applies to the saved
+    // scale and to the shortcut; the menu row has its own minimum.
+    int min_window_scale = 1;
     int (*ui_get)(const char* key, int* value_out) = nullptr;
     int (*ui_set)(const char* key, int value)      = nullptr;
     int (*ui_action)(const char* key)              = nullptr;

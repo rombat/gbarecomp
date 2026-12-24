@@ -3730,6 +3730,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
 #if defined(GBARECOMP_GPU_HD_EXPERIMENT)
         win.prefer_gpu_hd(true);
 #endif
+        args.scale = std::max(args.scale, opts.min_window_scale);
         if (!win.open(args.scale, ppu.render_width(), ppu.render_height(),
                       runtime_title,
                       args.screen.empty() ? nullptr : args.screen.c_str(),
@@ -4625,8 +4626,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
             win.set_fullscreen(win.fullscreen() ? 0 : on_mode);
         }
         if (ev.window_bigger)  win.adjust_scale(+1);
-        // A title's own menu doesn't fit in a window of 240x160.
-        if (ev.window_smaller && (!opts.ui_menu_items || win.window_scale() > 2)) win.adjust_scale(-1);
+        if (ev.window_smaller && win.window_scale() > opts.min_window_scale) win.adjust_scale(-1);
         if (ev.volume_up)   win.set_volume(win.volume() + 10);
         if (ev.volume_down) win.set_volume(win.volume() - 10);
         if (ev.toggle_fps)  win.set_fps_readout(!win.fps_readout());

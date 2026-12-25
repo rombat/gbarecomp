@@ -36,7 +36,11 @@ DROP_FLAGS = {"--launcher", "--no-launcher", "--window", "--no-window", "--fulls
 # Every runtime flag that consumes the next argument (runtime.cpp kCliValueFlags).
 VALUE_FLAGS = DROP_VALUE_FLAGS | {"--view-width", "--widescreen", "--gyro-sensitivity",
                                   "--sharp-filter", "--linear-filter", "--affine-filter",
-                                  "--screen", "--volume"}
+                                  "--screen", "--volume", "--audio-rate", "--internal-resolution",
+                                  "--integer-scale", "--scanlines", "--scanline-strength",
+                                  "--capture-out", "--capture-size", "--capture-from", "--capture-to",
+                                  "--capture-every", "--capture-format", "--capture-wav",
+                                  "--input-script", "--exit-at-frame"}
 
 
 def chain(first: Path):

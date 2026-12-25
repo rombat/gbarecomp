@@ -235,6 +235,23 @@ void do_cpu_set() {
     }
 }
 
+// Cycles the BIOS loop takes for CpuSet or CpuFastSet: compare, load, store and
+// branch for each unit, with the wait states of the memory on both ends.
+uint32_t copy_cost(bool fast) {
+    const uint32_t src = R(0), dst = R(1), ctrl = R(2);
+    const uint32_t count = ctrl & 0x1FFFFFu;
+    const bool fixed = (ctrl >> 24) & 1u;
+    const uint32_t width = fast || ((ctrl >> 26) & 1u) ? 4u : 2u;
+    auto access = [&](uint32_t address) {
+        uint32_t cycles = runtime_mem_cycles(address, width, 0);
+        if (fast) cycles += 7u * runtime_mem_cycles(address, width, 1);
+        return cycles;
+    };
+    uint32_t unit = 4u + 1u + access(dst);     // cmp and blt, store
+    if (!fixed) unit += 2u + access(src);      // load
+    return 45u + (fast ? (count + 7u) / 8u : count) * unit;
+}
+
 bool do_cpu_fast_set() {
     uint32_t src = R(0), dst = R(1), ctrl = R(2);
     // ARM7 block transfers ignore the low address bits on the bus but
@@ -531,6 +548,9 @@ int dispatch_math(uint32_t swi) {
     return 1;
 }
 
+// In cycles. About the longest an instruction holds an interrupt back.
+constexpr uint32_t kServiceSlice = 16;
+
 int dispatch_services(uint32_t swi) {
     if (dispatch_math(swi)) return 1;
     uint32_t cost = 45;  // nominal SWI overhead for the non-stall cases
@@ -546,10 +566,10 @@ int dispatch_services(uint32_t swi) {
     }
     case SWI_GET_BIOS_CHECKSUM:
         setR(0, GBA_BIOS_CHECKSUM); setR(1, 1u); setR(3, SIZE_BIOS); break;
-    case SWI_CPU_SET:          do_cpu_set(); cost = 10 + (R(2) & 0x1FFFFF) * 2; break;
+    case SWI_CPU_SET:          cost = copy_cost(false); do_cpu_set(); break;
     case SWI_CPU_FAST_SET:
+        cost = copy_cost(true);
         if (!do_cpu_fast_set()) return 0;
-        cost = 10 + (((R(2) & 0x1FFFFF) + 7u) & ~7u) * 2;
         break;
     case SWI_BG_AFFINE_SET:    do_bg_affine_set(); cost = 10 + R(2) * 60; break;
     case SWI_OBJ_AFFINE_SET:   do_obj_affine_set(); cost = 10 + R(2) * 40; break;
@@ -578,6 +598,10 @@ int dispatch_services(uint32_t swi) {
             (io[0x200] & gba::GbaIo::IrqSerial) && (io[0x208] & 1u) &&
             !(g_cpu.cpsr & CPSR_I_BIT)) cost = 45;
     }
+    // The BIOS runs these services with interrupts on, and a large one lasts
+    // longer than a frame: spend its cost in slices, so that each interrupt is
+    // delivered on time. A software mixer fed by one goes silent otherwise.
+    for (; cost > kServiceSlice; cost -= kServiceSlice) runtime_tick(kServiceSlice);
     runtime_tick(cost);
     return 1;
 }

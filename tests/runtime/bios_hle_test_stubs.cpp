@@ -22,6 +22,7 @@ uint32_t g_runtime_resume_pc = 0;
 void runtime_msr_cpsr(uint32_t, uint32_t) {
     unexpected_runner_callback("runtime_msr_cpsr");
 }
+uint32_t runtime_mem_cycles(uint32_t, uint32_t, uint32_t) { return 1; }
 // No firmware provider is bound: native interrupt waits are not exercised.
 int (*g_bios_hle_dispatch_hook)(uint32_t, int) = nullptr;
 }

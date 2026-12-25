@@ -624,11 +624,6 @@ constexpr int kFastForward = 1;  // assist_key and assist_pad index
     return false;
 }
 
-// Each controller has its own game buttons: on one that needs this button, the stick clicks are back.
-[[maybe_unused]] int menu_source(const Backend* b) {
-    return game_uses_source(b, b->menu_pad) ? 0 : b->menu_pad;
-}
-
 int fast_forward_source(const Backend* b) {
     const int source = b->assist_pad[kFastForward];
 #if defined(GBARECOMP_GBA_PAD_BINDS)
@@ -638,6 +633,11 @@ int fast_forward_source(const Backend* b) {
     if (b->game_buttons_first && game_uses_source(b, source)) return 0;
 #endif
     return source;
+}
+
+// Each controller has its own buttons: on one that needs this button, the stick clicks are back.
+[[maybe_unused]] int menu_source(const Backend* b) {
+    return game_uses_source(b, b->menu_pad) || fast_forward_source(b) == b->menu_pad ? 0 : b->menu_pad;
 }
 
 bool open_game_controller(Backend* b, int device_index) {
@@ -3174,7 +3174,10 @@ void HostWindow::load_input_config(const char* dir,
         else if (SDL_strcasecmp(key, "assist_fast_pad") == 0)
             b->assist_pad[1] = std::atoi(val);
         else if (SDL_strcasecmp(key, "menu_pad") == 0)
-            b->menu_pad = std::atoi(val);
+        {
+            const int source = std::atoi(val);
+            b->menu_pad = source > 0 && source <= SDL_CONTROLLER_BUTTON_MAX ? source : 0;
+        }
 #if defined(GBARECOMP_GBA_PAD_BINDS)
         else if(SDL_strcasecmp(key,"player_guid")==0) b->preferred_pad_guid=val;
 #endif

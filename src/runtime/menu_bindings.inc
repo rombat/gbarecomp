@@ -254,9 +254,10 @@ bool is_stick_click(int button) {
     return button == SDL_CONTROLLER_BUTTON_LEFTSTICK || button == SDL_CONTROLLER_BUTTON_RIGHTSTICK;
 }
 
-// The menu can't be opened by what works inside it: it would close instead.
-bool moves_in_menu(int button) {
+// These already do something in the menu, or open it together (Start + Back).
+bool used_by_menu(int button) {
     return button == SDL_CONTROLLER_BUTTON_A || button == SDL_CONTROLLER_BUTTON_B ||
+           button == SDL_CONTROLLER_BUTTON_START || button == SDL_CONTROLLER_BUTTON_BACK ||
            (button >= SDL_CONTROLLER_BUTTON_DPAD_UP && button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
 }
 
@@ -300,7 +301,7 @@ bool capture_event(Backend* b, const SDL_Event& e) {
                 return true;
             } else if (uses_keyboard(target)) {
                 if (button == SDL_CONTROLLER_BUTTON_B) end_capture(b, "Nothing changed");
-            } else if (target.kind == BindTarget::PadMenu ? moves_in_menu(button) : is_stick_click(button)) {
+            } else if (target.kind == BindTarget::PadMenu ? used_by_menu(button) : is_stick_click(button)) {
                 reserved();
             } else if (button == SDL_CONTROLLER_BUTTON_GUIDE) {
                 reserved();

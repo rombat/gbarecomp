@@ -249,8 +249,9 @@ int main(int argc, char** argv) {
         const char* const menu = "input.controller_shortcut.menu";
         check(text(menu) == "Click a stick", "a stick click opens the menu by default");
         window.menu_action(menu);
-        button(first, SDL_CONTROLLER_BUTTON_A);
-        check(text(menu) == "Press a button...", "what works inside the menu can't open it");
+        for (const int used : {SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_BACK})
+            button(first, used);
+        check(text(menu) == "Press a button...", "what the menu already uses can't open it");
         button(first, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
         check(text(menu) == "Click a stick" && text("input.controller_shortcut.fast_forward") == "RB",
               "the menu takes nothing from the rest");
@@ -338,6 +339,37 @@ int main(int argc, char** argv) {
                   text("input.shortcut.Turbo") == "Tab" && text("input.controller.a") == "A" &&
                   text("input.controller.r") == "RB" && text("input.controller_shortcut.menu") == "Click a stick",
               "resets bring the defaults back");
+
+        window.set_runtime_ui(ui);
+        window.set_game_buttons_first(true);
+        recomp_runtime_ui_open(ui);
+        const auto set = [&](const char* item, int button) {
+            window.menu_action(item);
+            for (const int down : {1, 0}) {
+                SDL_JoystickSetVirtualButton(first, button, down);
+                SDL_JoystickUpdate(); SDL_PumpEvents(); window.pump();
+            }
+        };
+        const char* const menu = "input.controller_shortcut.menu";
+        set("input.controller.l", SDL_CONTROLLER_BUTTON_X);
+        set(menu, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+        check(text(menu) == "LB", "the menu takes a button the game no longer uses");
+        window.menu_action("input.reset_controller");
+        check(text("input.controller.l") == "LB" && text(menu) == "Click a stick",
+              "the stick clicks are back when the game needs the button");
+        set("input.controller_shortcut.fast_forward", SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+        check(text("input.controller_shortcut.fast_forward") == "LB" && text(menu) == "Click a stick",
+              "or when fast-forward takes it");
+        window.set_runtime_ui(nullptr);
+        window.save_setting("Launcher", "menu_pad", "9999");
+    }
+    {
+        gbarecomp::HostWindow window;
+        check(window.open(1), "window opens a third time");
+        window.load_input_config(dir.c_str());
+        std::string value;
+        window.menu_text("input.controller_shortcut.menu", &value);
+        check(value == "Click a stick", "a wrong value in the file is ignored");
     }
     recomp_runtime_ui_destroy(ui);
     SDL_Quit();

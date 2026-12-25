@@ -334,12 +334,17 @@ read_emu_iwram          read_emu_ewram        read_emu_vram         read_emu_pal
 read_emu_oam            emu_ppu_state         emu_dma_state         emu_timer_state
 emu_irq_state           emu_swi_count         emu_vblank_count
 emu_step                emu_step_to_vblank    emu_step_to_swi
-emu_vblank_waits
+emu_vblank_waits        emu_set_vcount_byte {value}
 ```
 
 `emu_vblank_waits`, and `vblank_waits` in the native `counters`, count the calls
 to VBlankIntrWait since reset. A game makes one per main-loop iteration, so it
 lines up both engines even when one needs an extra frame for a load.
+
+`emu_set_vcount_byte`, and the native `set_vcount_byte`, give 8-bit reads of
+VCOUNT a fixed value (0 to 255) until exit. A game that draws its random numbers from the
+scanline then draws the same ones on both sides. 16-bit reads stay live, for
+raster effects.
 
 ---
 

@@ -743,7 +743,8 @@ uint8_t GbaIo::read8(uint32_t off) {
     // low byte (which IS the scanline value, since VCOUNT only
     // populates bits 0..7).
     if (off == IoReg::VCOUNT && ppu_) {
-        return static_cast<uint8_t>(ppu_->vcount() & 0xFF);
+        return vcount_byte_ >= 0 ? static_cast<uint8_t>(vcount_byte_)
+                                 : static_cast<uint8_t>(ppu_->vcount() & 0xFF);
     }
     // DISPSTAT low byte exposes the VBlank / HBlank / VCount-match
     // flags in bits 0..2. The BIOS reads DISPSTAT as a byte too.

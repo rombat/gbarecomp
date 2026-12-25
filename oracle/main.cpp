@@ -196,6 +196,16 @@ void counting_swi32(ARMCore* cpu, int immediate) {
     g_swi32(cpu, immediate);
 }
 
+// Set by `emu_set_vcount_byte`, like the native `set_vcount_byte`: what 8-bit
+// reads of VCOUNT return, or -1 for the live scanline.
+int g_vcount_byte = -1;
+uint32_t (*g_load8)(ARMCore*, uint32_t, int*) = nullptr;
+uint32_t fixed_vcount_load8(ARMCore* cpu, uint32_t address, int* cycles) {
+    const uint32_t value = g_load8(cpu, address, cycles);
+    return address == 0x04000006u && g_vcount_byte >= 0
+        ? static_cast<uint32_t>(g_vcount_byte) : value;
+}
+
 struct Oracle {
     mCore*   core    = nullptr;
     uint32_t vblanks = 0;     // VBlank events observed since reset
@@ -304,6 +314,9 @@ struct Oracle {
         g_swi32 = irqh.swi32;
         irqh.swi16 = counting_swi16;
         irqh.swi32 = counting_swi32;
+        ARMMemory& memory = static_cast<GBA*>(core->board)->cpu->memory;
+        g_load8 = memory.load8;
+        memory.load8 = fixed_vcount_load8;
         if (!skip_bios) apply_real_hw_reset();
         core->setAVStream(core, &audio.stream);
         audio.clear_samples();
@@ -948,6 +961,17 @@ void dispatch(Oracle& o, std::string_view req, std::string& out) {
             extract_uint(req, "\"value\"", keys);
         o.core->setKeys(o.core, static_cast<uint32_t>(keys));
         emit_ok_int(out, "keys", keys);
+        return;
+    }
+
+    if (starts("\"emu_set_vcount_byte\"")) {
+        uint64_t value = 0;
+        if (!extract_uint(req, "\"value\"", value) || value > 0xFFu) {
+            emit_error(out, "invalid value");
+            return;
+        }
+        g_vcount_byte = static_cast<int>(value);
+        emit_ok_int(out, "value", value);
         return;
     }
 

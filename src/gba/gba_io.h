@@ -227,6 +227,12 @@ public:
         return static_cast<uint16_t>(host_keyinput_ & synth_keyinput_ & 0x03FFu);
     }
 
+    // For comparisons with another emulator: 8-bit reads of VCOUNT return this
+    // instead of the live scanline, so code that uses it as a source of
+    // randomness draws the same numbers on both sides. 16-bit reads, the ones
+    // raster effects use, stay live.
+    void set_vcount_byte(uint8_t value) { vcount_byte_ = value; }
+
     // Advance hardware timers by CPU cycles. Timer overflows raise IRQs,
     // clock direct-sound FIFOs, and advance the Timer 1..3 count-up chain.
     void tick_timers(uint32_t cycles);
@@ -289,6 +295,7 @@ private:
     // the composed register value in io_ is what savestates capture).
     uint16_t host_keyinput_ = 0x03FFu;
     uint16_t synth_keyinput_ = 0x03FFu;
+    int vcount_byte_ = -1;  // set_vcount_byte, or -1 for the live scanline
     std::size_t unmapped_count_ = 0;
     std::size_t dma_runs_[4]  = {0, 0, 0, 0};
     std::size_t dma_words_[4] = {0, 0, 0, 0};

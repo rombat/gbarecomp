@@ -915,6 +915,17 @@ void dispatch(const TcpDebugServer::Context& ctx, std::string_view req,
         out = "{\"ok\":true}";
         return;
     }
+    if (contains("\"set_vcount_byte\"")) {
+        if (!ctx.bus) { emit_error(out, "bus unavailable"); return; }
+        uint64_t value = 0;
+        if (!extract_uint(req, "\"value\"", value) || value > 0xFFu) {
+            emit_error(out, "invalid value");
+            return;
+        }
+        ctx.bus->io().set_vcount_byte(static_cast<uint8_t>(value));
+        out = "{\"ok\":true}";
+        return;
+    }
     if (contains("\"set_break_pc\"")) {
         // Debug PC breakpoint (MC-HP-002): runtime_should_yield() unwinds
         // the current runtime_dispatch when the guest PC reaches this

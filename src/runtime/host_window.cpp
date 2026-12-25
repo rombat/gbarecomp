@@ -1563,6 +1563,11 @@ void render_host_layers(Backend* b) {
         io.ClearInputKeys();
         io.ClearInputMouse();
     }
+    // To tell a stutter from a menu opened by mistake, next to the "hitch" lines.
+    if (menu_open != b->menu_was_drawn && b->health_first_present)
+        std::fprintf(stderr, "host_window: menu %s, %.1f s into the session\n", menu_open ? "opened" : "closed",
+                     static_cast<double>(SDL_GetPerformanceCounter() - b->health_first_present) /
+                         SDL_GetPerformanceFrequency());
     b->menu_was_drawn = menu_open;
 #else
     const bool menu_open = false;

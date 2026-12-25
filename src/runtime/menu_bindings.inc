@@ -4,11 +4,11 @@
 //   input.keyboard.<a|b|select|start|right|left|up|down|r|l>
 //   input.controller.<same names>
 //   input.shortcut.<kHotkeyNames>
-//   input.controller_shortcut.fast_forward
+//   input.controller_shortcut.<fast_forward|menu>
 //   input.controller_choice
 
 struct BindTarget {
-    enum Kind { None, Key, Shortcut, Pad, PadFastForward, Controller } kind = None;
+    enum Kind { None, Key, Shortcut, Pad, PadFastForward, PadMenu, Controller } kind = None;
     int index = 0;  // bind_sc bit, HostHotkey or kRuiGbaPadSpec slot
 };
 
@@ -30,6 +30,7 @@ BindTarget bind_target(const std::string& key) {
     for (int slot = 0; slot < RUI_GBA_PAD_ACTIONS; ++slot)
         if (named("input.controller.", kRuiGbaPadKeys[slot])) return {BindTarget::Pad, slot};
     if (key == "input.controller_shortcut.fast_forward") return {BindTarget::PadFastForward, 0};
+    if (key == "input.controller_shortcut.menu") return {BindTarget::PadMenu, 0};
     if (key == "input.controller_choice") return {BindTarget::Controller, 0};
     return {};
 }
@@ -133,6 +134,7 @@ std::string pad_binds_path(const Backend* b) { return b->input_config_dir + "/in
 
 int bound_source(const Backend* b, BindTarget target) {
     if (target.kind == BindTarget::PadFastForward) return fast_forward_source(b);
+    if (target.kind == BindTarget::PadMenu) return menu_source(b);
     if (b->pad_buttons[target.index] >= 0) return 1 + b->pad_buttons[target.index];
     if (b->pad_axes[target.index] >= 0)
         return assist_pad_axis(b->pad_axes[target.index], b->pad_axis_dirs[target.index] > 0);
@@ -147,6 +149,11 @@ void save_source(Backend* b, BindTarget target, int source) {
         save_ini_value(b->launcher_config_path, "Launcher", "assist_fast_pad", std::to_string(source));
         return;
     }
+    if (target.kind == BindTarget::PadMenu) {
+        b->menu_pad = source;
+        save_ini_value(b->launcher_config_path, "Launcher", "menu_pad", std::to_string(source));
+        return;
+    }
     const std::string path = pad_binds_path(b), guid = pad_guid(b->controller);
     const bool axis = source >= 100;
     const int kind = source == 0 ? 0 : axis ? 2 : 1;
@@ -158,6 +165,13 @@ void save_source(Backend* b, BindTarget target, int source) {
 const char* assign_source(Backend* b, BindTarget target, int source) {
     const int old = bound_source(b, target);
     if (old == source) return "Saved";
+    // No swap with the menu: it would hand its stick click to the game.
+    if (target.kind == BindTarget::PadMenu) {
+        if (game_uses_source(b, source) || fast_forward_source(b) == source) return "Already used";
+        save_source(b, target, source);
+        return "Saved";
+    }
+    if (menu_source(b) == source) return "Already used";
     // The left stick already moves the character, unless a direction uses it.
     if (target.kind == BindTarget::PadFastForward && b->stick_dpad &&
         source >= assist_pad_axis(SDL_CONTROLLER_AXIS_LEFTX, false) &&
@@ -236,6 +250,16 @@ void use_controller(Backend* b, SDL_JoystickID id) {
     }
 }
 
+bool is_stick_click(int button) {
+    return button == SDL_CONTROLLER_BUTTON_LEFTSTICK || button == SDL_CONTROLLER_BUTTON_RIGHTSTICK;
+}
+
+// The menu can't be opened by what works inside it: it would close instead.
+bool moves_in_menu(int button) {
+    return button == SDL_CONTROLLER_BUTTON_A || button == SDL_CONTROLLER_BUTTON_B ||
+           (button >= SDL_CONTROLLER_BUTTON_DPAD_UP && button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+}
+
 // True when the press is for the row being remapped, so nothing else may see it.
 bool capture_event(Backend* b, const SDL_Event& e) {
     const BindTarget target = bind_target(b->capture_key);
@@ -276,8 +300,9 @@ bool capture_event(Backend* b, const SDL_Event& e) {
                 return true;
             } else if (uses_keyboard(target)) {
                 if (button == SDL_CONTROLLER_BUTTON_B) end_capture(b, "Nothing changed");
-            } else if (button == SDL_CONTROLLER_BUTTON_LEFTSTICK || button == SDL_CONTROLLER_BUTTON_RIGHTSTICK ||
-                       button == SDL_CONTROLLER_BUTTON_GUIDE) {
+            } else if (target.kind == BindTarget::PadMenu ? moves_in_menu(button) : is_stick_click(button)) {
+                reserved();
+            } else if (button == SDL_CONTROLLER_BUTTON_GUIDE) {
                 reserved();
             } else {
                 end_capture(b, assign_source(b, target, 1 + button));
@@ -286,7 +311,9 @@ bool capture_event(Backend* b, const SDL_Event& e) {
         }
         case SDL_CONTROLLERAXISMOTION: {
             const int axis = e.caxis.axis, value = e.caxis.value;
-            if (uses_keyboard(target) || target.kind == BindTarget::Controller || e.caxis.which != b->controller_id)
+            // A click often tilts the stick too, and the menu only takes a button.
+            if (uses_keyboard(target) || target.kind == BindTarget::Controller || target.kind == BindTarget::PadMenu ||
+                e.caxis.which != b->controller_id)
                 return true;
             if (std::abs(value) <= kAxisPressed / 2) b->capture_axes_held &= ~(1u << axis);
             if (std::abs(value) <= kAxisPressed || (b->capture_axes_held & (1u << axis))) return true;
@@ -317,6 +344,10 @@ std::string binding_text(const Backend* b, const std::string& key) {
         case BindTarget::Shortcut: return hotkey_text(b->hotkeys[target.index]);
         case BindTarget::Pad:
         case BindTarget::PadFastForward: return source_text(bound_source(b, target));
+        case BindTarget::PadMenu: {
+            const int source = bound_source(b, target);
+            return source ? source_text(source) : "Click a stick";
+        }
         case BindTarget::Controller: {
             const char* name = b->controller ? SDL_GameControllerName(b->controller) : nullptr;
             return name ? name : "None";
@@ -339,6 +370,7 @@ bool reset_bindings(Backend* b, const std::string& key) {
         save_ini_value(b->launcher_config_path, "Launcher", "assist_fast_key", std::to_string(SDL_SCANCODE_2));
         drop_shadowed_shortcuts(b);
         save_source(b, {BindTarget::PadFastForward, 0}, assist_pad_axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, true));
+        save_source(b, {BindTarget::PadMenu, 0}, 0);
     } else if (key == "input.reset_controller") {
         if (!b->controller) return false;
         const std::string path = pad_binds_path(b), guid = pad_guid(b->controller);

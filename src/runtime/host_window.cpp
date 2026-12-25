@@ -536,6 +536,7 @@ struct Backend {
         assist_pad_axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, true),
         assist_pad_axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, true),
     };
+    int          menu_pad = 0;  // opens the in-game menu. 0: a click of either stick
     bool         assist_tools = true;
     int          assist_fast_forward_multiplier = 4;
     bool         game_buttons_first = false;
@@ -610,17 +611,31 @@ void load_controller_bindings(Backend* b) {
 
 constexpr int kFastForward = 1;  // assist_key and assist_pad index
 
+// Whether a button of the game uses this source on the current controller.
+[[maybe_unused]] bool game_uses_source(const Backend* b, int source) {
+#if defined(GBARECOMP_GBA_PAD_BINDS)
+    for (int i = 0; b->controller && i < kRuiGbaPadSpec.count && i < 20; ++i)
+        if ((b->pad_buttons[i] >= 0 && source == 1 + b->pad_buttons[i]) ||
+            (b->pad_axes[i] >= 0 && source == assist_pad_axis(b->pad_axes[i], b->pad_axis_dirs[i] > 0)))
+            return true;
+#else
+    (void)b, (void)source;
+#endif
+    return false;
+}
+
+// Each controller has its own game buttons: on one that needs this button, the stick clicks are back.
+[[maybe_unused]] int menu_source(const Backend* b) {
+    return game_uses_source(b, b->menu_pad) ? 0 : b->menu_pad;
+}
+
 int fast_forward_source(const Backend* b) {
     const int source = b->assist_pad[kFastForward];
 #if defined(GBARECOMP_GBA_PAD_BINDS)
     const bool left_stick = source >= assist_pad_axis(SDL_CONTROLLER_AXIS_LEFTX, false) &&
                             source <= assist_pad_axis(SDL_CONTROLLER_AXIS_LEFTY, true);
     if (b->game_buttons_first && b->controller && b->stick_dpad && left_stick) return 0;
-    if (b->game_buttons_first && b->controller)
-        for (int i = 0; i < kRuiGbaPadSpec.count && i < 20; ++i)
-            if ((b->pad_buttons[i] >= 0 && source == 1 + b->pad_buttons[i]) ||
-                (b->pad_axes[i] >= 0 && source == assist_pad_axis(b->pad_axes[i], b->pad_axis_dirs[i] > 0)))
-                return 0;
+    if (b->game_buttons_first && game_uses_source(b, source)) return 0;
 #endif
     return source;
 }
@@ -1782,12 +1797,14 @@ bool runtime_ui_event(Backend* b, const SDL_Event& e) {
     // From a controller the menu opens and closes with a stick click (L3/R3,
     // which GBA games have no use for) or the Select+Start chord, for
     // handhelds whose Guide/Home button belongs to the system. Start also
-    // closes an open menu.
+    // closes an open menu. Another button can be set instead of the stick clicks.
     if (e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONUP) {
         const Uint8 button = e.cbutton.button;
         const bool down = e.type == SDL_CONTROLLERBUTTONDOWN;
         SDL_GameController* pad = SDL_GameControllerFromInstanceID(e.cbutton.which);
-        if (button == SDL_CONTROLLER_BUTTON_LEFTSTICK || button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+        const int opens = menu_source(b);
+        if (opens ? opens == 1 + button
+                  : button == SDL_CONTROLLER_BUTTON_LEFTSTICK || button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
             if (down) runtime_ui_toggle(ui);
             return true;
         }
@@ -3156,6 +3173,8 @@ void HostWindow::load_input_config(const char* dir,
             b->assist_pad[0] = std::atoi(val);
         else if (SDL_strcasecmp(key, "assist_fast_pad") == 0)
             b->assist_pad[1] = std::atoi(val);
+        else if (SDL_strcasecmp(key, "menu_pad") == 0)
+            b->menu_pad = std::atoi(val);
 #if defined(GBARECOMP_GBA_PAD_BINDS)
         else if(SDL_strcasecmp(key,"player_guid")==0) b->preferred_pad_guid=val;
 #endif

@@ -360,6 +360,7 @@ struct SeamConfig {
     int  assist_fast_key = 31;   // SDL_SCANCODE_2
     int  assist_rewind_pad = RECOMP_LAUNCHER_PAD_AXIS(4, 1); // left trigger
     int  assist_fast_pad = RECOMP_LAUNCHER_PAD_AXIS(5, 1);   // right trigger
+    int  menu_pad = 0;           // set in the in-game menu, only kept here
     int  rom_patch_enabled = 0;
     std::string rom_patch_path;
 };
@@ -468,6 +469,7 @@ inline void seam_config_load(const std::string& path, SeamConfig* c) {
         else if (key == "assist_fast_key") c->assist_fast_key = std::atoi(val.c_str());
         else if (key == "assist_rewind_pad") c->assist_rewind_pad = std::atoi(val.c_str());
         else if (key == "assist_fast_pad") c->assist_fast_pad = std::atoi(val.c_str());
+        else if (key == "menu_pad") c->menu_pad = std::atoi(val.c_str());
         else if (key == "rom_patch_enabled") c->rom_patch_enabled = std::atoi(val.c_str());
         else if (key == "rom_patch_path") c->rom_patch_path = val;
     }
@@ -543,6 +545,7 @@ inline void seam_config_save(const std::string& path, const SeamConfig& c) {
     f << "assist_fast_key = " << c.assist_fast_key << "\n";
     f << "assist_rewind_pad = " << c.assist_rewind_pad << "\n";
     f << "assist_fast_pad = " << c.assist_fast_pad << "\n";
+    f << "menu_pad = " << c.menu_pad << "\n";
     f << "rom_patch_enabled = " << c.rom_patch_enabled << "\n";
     f << "rom_patch_path = " << c.rom_patch_path << "\n";
     const bool written = gbarecomp::replace_file(path, f.str());

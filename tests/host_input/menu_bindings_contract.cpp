@@ -246,6 +246,28 @@ int main(int argc, char** argv) {
         axis(SDL_CONTROLLER_AXIS_LEFTX, 30000);
         axis(SDL_CONTROLLER_AXIS_LEFTX, 0);
         check(text("input.controller_shortcut.fast_forward") == "RB", "the stick that moves can't fast-forward");
+        const char* const menu = "input.controller_shortcut.menu";
+        check(text(menu) == "Click a stick", "a stick click opens the menu by default");
+        window.menu_action(menu);
+        button(first, SDL_CONTROLLER_BUTTON_A);
+        check(text(menu) == "Press a button...", "what works inside the menu can't open it");
+        button(first, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+        check(text(menu) == "Click a stick" && text("input.controller_shortcut.fast_forward") == "RB",
+              "the menu takes nothing from the rest");
+        window.menu_action(menu);
+        button(first, SDL_CONTROLLER_BUTTON_Y);
+        check(text(menu) == "Y" && recomp_runtime_ui_is_open(ui), "another button opens the menu");
+        button(first, SDL_CONTROLLER_BUTTON_LEFTSTICK);
+        check(recomp_runtime_ui_is_open(ui), "a stick click does nothing anymore");
+        button(first, SDL_CONTROLLER_BUTTON_Y);
+        check(!recomp_runtime_ui_is_open(ui), "the new button closes the menu");
+        button(first, SDL_CONTROLLER_BUTTON_LEFTSTICK);
+        check(!recomp_runtime_ui_is_open(ui), "a stick click doesn't open it");
+        button(first, SDL_CONTROLLER_BUTTON_Y);
+        check(recomp_runtime_ui_is_open(ui), "the new button does");
+        window.menu_action("input.controller.a");
+        button(first, SDL_CONTROLLER_BUTTON_Y);
+        check(text("input.controller.a") == "B" && text(menu) == "Y", "the game can't take the menu's button");
         window.menu_action("input.keyboard.up");
         button(first, SDL_CONTROLLER_BUTTON_B);
         check(text("input.keyboard.up") == "Up" && recomp_runtime_ui_is_open(ui), "B cancels a key");
@@ -306,14 +328,15 @@ int main(int argc, char** argv) {
         check(text("input.controller_choice") == "First pad", "another controller takes over once it's unplugged");
         check(text("input.controller.a") == "B" && text("input.controller.b") == "X" &&
                   text("input.controller.r") == "Right trigger" &&
-                  text("input.controller_shortcut.fast_forward") == "RB",
+                  text("input.controller_shortcut.fast_forward") == "RB" &&
+                  text("input.controller_shortcut.menu") == "Y",
               "buttons are read back");
         check(window.menu_action("input.reset_keyboard") && window.menu_action("input.reset_shortcuts") &&
                   window.menu_action("input.reset_controller"),
               "resets run");
         check(text("input.keyboard.a") == "X" && text("input.keyboard.l") == "C" &&
                   text("input.shortcut.Turbo") == "Tab" && text("input.controller.a") == "A" &&
-                  text("input.controller.r") == "RB",
+                  text("input.controller.r") == "RB" && text("input.controller_shortcut.menu") == "Click a stick",
               "resets bring the defaults back");
     }
     recomp_runtime_ui_destroy(ui);

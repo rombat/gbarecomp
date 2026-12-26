@@ -554,6 +554,7 @@ struct Backend {
     Uint32       capture_axes_held = 0; // tilted since before the wait
     SDL_Scancode capture_key_held = SDL_SCANCODE_UNKNOWN;
     std::vector<SDL_GameController*> capture_controllers;
+    bool         menu_trigger_down = false;
     bool         menu_was_drawn = false;
     uint16_t     menu_keys_held = 0;    // GBA buttons still held since the menu closed
 #endif
@@ -610,6 +611,11 @@ void load_controller_bindings(Backend* b) {
 #endif
 
 constexpr int kFastForward = 1;  // assist_key and assist_pad index
+
+[[maybe_unused]] constexpr bool is_trigger(int source) {
+    return source == assist_pad_axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, true) ||
+           source == assist_pad_axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, true);
+}
 
 // Whether a button of the game uses this source on the current controller.
 [[maybe_unused]] bool game_uses_source(const Backend* b, int source) {
@@ -3181,7 +3187,7 @@ void HostWindow::load_input_config(const char* dir,
         else if (SDL_strcasecmp(key, "menu_pad") == 0)
         {
             const int source = std::atoi(val);
-            b->menu_pad = source > 0 && source <= SDL_CONTROLLER_BUTTON_MAX ? source : 0;
+            b->menu_pad = (source > 0 && source <= SDL_CONTROLLER_BUTTON_MAX) || is_trigger(source) ? source : 0;
         }
 #if defined(GBARECOMP_GBA_PAD_BINDS)
         else if(SDL_strcasecmp(key,"player_guid")==0) b->preferred_pad_guid=val;
@@ -3685,6 +3691,9 @@ HostWindow::Events HostWindow::pump() {
 #if defined(GBARECOMP_RUNTIME_UI)
     const bool menu_was_open = runtime_menu_open(b);
 #endif
+#if defined(GBARECOMP_RUNTIME_UI) && defined(GBARECOMP_GBA_PAD_BINDS)
+    const bool was_capturing = !b->capture_key.empty();
+#endif
 
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -3949,6 +3958,7 @@ HostWindow::Events HostWindow::pump() {
         ImGui::GetIO().ClearEventsQueue();
     }
 #if defined(GBARECOMP_GBA_PAD_BINDS)
+    update_menu_trigger(b, was_capturing);
     update_capture(b);
 #endif
     runtime_ui_repeat(b);

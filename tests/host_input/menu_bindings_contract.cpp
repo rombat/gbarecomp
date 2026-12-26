@@ -266,6 +266,35 @@ int main(int argc, char** argv) {
         check(!recomp_runtime_ui_is_open(ui), "a stick click doesn't open it");
         button(first, SDL_CONTROLLER_BUTTON_Y);
         check(recomp_runtime_ui_is_open(ui), "the new button does");
+        window.menu_action(menu);
+        axis(SDL_CONTROLLER_AXIS_RIGHTX, 30000);
+        axis(SDL_CONTROLLER_AXIS_RIGHTX, 0);
+        check(text(menu) == "Press a button...", "a stick direction can't open the menu");
+        // Just past the threshold, then just under it, within one frame.
+        for (const int shaky : {1000, -1500}) {
+            SDL_JoystickSetVirtualAxis(first, SDL_CONTROLLER_AXIS_TRIGGERLEFT, shaky);
+            SDL_JoystickUpdate();
+        }
+        pump();
+        axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 30000);
+        pump();
+        check(text(menu) == "Left trigger" && recomp_runtime_ui_is_open(ui), "a trigger can, and stays quiet when set");
+        axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768);
+        axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 30000);
+        check(!recomp_runtime_ui_is_open(ui), "the trigger closes the menu");
+        axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, -5000);
+        axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 30000);
+        check(!recomp_runtime_ui_is_open(ui), "once per press, even if it shakes");
+        axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768);
+        axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 30000);
+        check(recomp_runtime_ui_is_open(ui), "and opens it");
+        axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768);
+        window.menu_action("input.controller.a");
+        axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 30000);
+        check(text("input.controller.a") == "B" && recomp_runtime_ui_is_open(ui), "the game can't take it");
+        axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768);
+        window.menu_action(menu);
+        button(first, SDL_CONTROLLER_BUTTON_Y);
         window.menu_action("input.controller.a");
         button(first, SDL_CONTROLLER_BUTTON_Y);
         check(text("input.controller.a") == "B" && text(menu) == "Y", "the game can't take the menu's button");
@@ -361,6 +390,9 @@ int main(int argc, char** argv) {
         check(text("input.controller_shortcut.fast_forward") == "LB" && text(menu) == "Click a stick",
               "or when fast-forward takes it");
         window.set_runtime_ui(nullptr);
+        window.save_setting("Launcher", "menu_pad", "109");
+        window.load_input_config(dir.c_str());
+        check(text(menu) == "Left trigger", "a trigger is read back");
         window.save_setting("Launcher", "menu_pad", "9999");
     }
     {

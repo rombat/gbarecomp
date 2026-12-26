@@ -20,6 +20,7 @@ struct KeyPress {
 
 constexpr Uint32 kCaptureTimeoutMs = 5000;
 constexpr int kAxisPressed = 16000;
+constexpr int kMenuTriggerPressed = 20000;  // SDL 2 can read 16383 from a trigger nobody touched yet
 
 BindTarget bind_target(const std::string& key) {
     const auto named = [&](const char* prefix, const char* name) { return key == std::string(prefix) + name; };
@@ -261,6 +262,17 @@ bool used_by_menu(int button) {
            (button >= SDL_CONTROLLER_BUTTON_DPAD_UP && button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
 }
 
+// A trigger sends its position, not presses.
+// The one just pressed for a row of the menu must not open or close it too.
+void update_menu_trigger(Backend* b, bool was_capturing) {
+    const int source = menu_source(b);
+    const int value = is_trigger(source) && b->controller
+        ? SDL_GameControllerGetAxis(b->controller, SDL_GameControllerAxis((source - 100) / 2)) : 0;
+    const bool down = value > (b->menu_trigger_down ? kAxisPressed / 2 : kMenuTriggerPressed);
+    if (down && !b->menu_trigger_down && !was_capturing && b->runtime_ui) runtime_ui_toggle(b->runtime_ui);
+    b->menu_trigger_down = down;
+}
+
 // True when the press is for the row being remapped, so nothing else may see it.
 bool capture_event(Backend* b, const SDL_Event& e) {
     const BindTarget target = bind_target(b->capture_key);
@@ -312,13 +324,15 @@ bool capture_event(Backend* b, const SDL_Event& e) {
         }
         case SDL_CONTROLLERAXISMOTION: {
             const int axis = e.caxis.axis, value = e.caxis.value;
-            // A click often tilts the stick too, and the menu only takes a button.
-            if (uses_keyboard(target) || target.kind == BindTarget::Controller || target.kind == BindTarget::PadMenu ||
-                e.caxis.which != b->controller_id)
+            const int source = assist_pad_axis(axis, value > 0);
+            // A click often tilts the stick too, so the menu takes no stick direction.
+            if (uses_keyboard(target) || target.kind == BindTarget::Controller ||
+                (target.kind == BindTarget::PadMenu && !is_trigger(source)) || e.caxis.which != b->controller_id)
                 return true;
             if (std::abs(value) <= kAxisPressed / 2) b->capture_axes_held &= ~(1u << axis);
             if (std::abs(value) <= kAxisPressed || (b->capture_axes_held & (1u << axis))) return true;
-            end_capture(b, assign_source(b, target, assist_pad_axis(axis, value > 0)));
+            if (is_trigger(source)) b->menu_trigger_down = true;  // the rest of this pull isn't a new press
+            end_capture(b, assign_source(b, target, source));
             // Still tilted: the menu must not take it for a move.
             if (axis == SDL_CONTROLLER_AXIS_LEFTX) b->runtime_ui_stick_x = value > 0 ? 1 : -1;
             if (axis == SDL_CONTROLLER_AXIS_LEFTY) b->runtime_ui_stick_y = value > 0 ? 1 : -1;

@@ -348,6 +348,15 @@ void test_older_snapshots_rejected_before_restore() {
     std::filesystem::copy_file(v2_path, v1_path, std::filesystem::copy_options::overwrite_existing, ec);
     patch_snapshot_version(v1_path, 1);
 
+#if !defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    // The native-gpu build writes the same layout under its own number.
+    bus.write8(0x02000000u, 0xaa);
+    patch_snapshot_version(v1_path, 7);
+    check_bool("snapshot_native_gpu", "accepted by the software build",
+               debug::load_state(v1_path.string().c_str(), context, &error), true);
+    check_eq("snapshot_native_gpu", "guest restored", bus.read8(0x02000000u), 0x11u);
+#endif
+
     // Old layouts are disposable, including for an empty provider catalog.
     bus.write8(0x02000000u, 0xaa);
     error.clear();

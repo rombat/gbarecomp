@@ -3802,6 +3802,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
               }
         }
         win.set_host_overlay(opts.host_overlay);
+        win.set_title_picture(opts.title_picture);
         win.set_view_margins(ppu.view_extra_left(), ppu.view_extra_right(),
                              ppu.view_extra_top(), ppu.view_extra_bottom());
         touch_window = &win;

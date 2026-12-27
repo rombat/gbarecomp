@@ -14,6 +14,8 @@
 #include "../armv4t/native_program.h"
 
 struct RecompLauncherCGameInfo;
+struct SDL_Renderer;
+struct SDL_Texture;
 
 namespace gbarecomp {
 struct GbaNetplayLaunch;
@@ -252,6 +254,11 @@ struct RunOptions {
     // Optional host-drawn presentation layer (host_overlay.h). Called on every
     // present after the game image, before the settings menu; guest thread.
     void (*host_overlay)(HostOverlay* overlay) = nullptr;
+
+    // Optional title-owned picture, drawn in place of the engine's. Called on
+    // every present with the size it will cover, in pixels. The texture stays
+    // the title's. Null shows the engine's picture. Guest thread.
+    SDL_Texture* (*title_picture)(SDL_Renderer* renderer, int width, int height) = nullptr;
 
     // Optional game-owned debug TCP commands (JSON line in, JSON line out).
     // Return non-zero when the request was handled and `reply` was written

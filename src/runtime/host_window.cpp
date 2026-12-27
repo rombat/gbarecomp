@@ -437,6 +437,7 @@ struct Backend {
     int last_drawable_h = 0;
     PresentationLayout last_layout{};
     void (*host_overlay)(HostOverlay*) = nullptr;
+    SDL_Texture* (*title_picture)(SDL_Renderer*, int, int) = nullptr;
     bool anchor_top = false;         // portrait: image at the top edge
     bool black_bars = false;
     bool insets_from_env = false;    // GBARECOMP_SAFE_INSETS overrides platform
@@ -3049,6 +3050,9 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
     b->last_drawable_w = drawable_w;
     b->last_drawable_h = drawable_h;
     b->last_layout = layout;
+    if (b->title_picture) {
+        if (SDL_Texture* own = b->title_picture(b->renderer, layout.width, layout.height)) frame_texture = own;
+    }
     if (presentation_changed && b->touch_controls) {
         // Drawable-pixel pad geometry, so device validation can press pad
         // buttons without hard-coding a layout (tools/validate-*.ps1).
@@ -3621,6 +3625,11 @@ void HostWindow::set_view_margins(std::uint32_t left, std::uint32_t right,
 void HostWindow::set_host_overlay(void (*overlay)(HostOverlay*)) {
     if (!open_ || !impl_) return;
     static_cast<Backend*>(impl_)->host_overlay = overlay;
+}
+
+void HostWindow::set_title_picture(SDL_Texture* (*picture)(SDL_Renderer*, int, int)) {
+    if (!open_ || !impl_) return;
+    static_cast<Backend*>(impl_)->title_picture = picture;
 }
 
 float HostWindow::px_per_mm() const {
@@ -4264,6 +4273,7 @@ void HostWindow::set_touch_pad_visible(bool /*visible*/) {}
 void HostWindow::set_view_margins(std::uint32_t, std::uint32_t, std::uint32_t,
                                   std::uint32_t) {}
 void HostWindow::set_host_overlay(void (*)(HostOverlay*)) {}
+void HostWindow::set_title_picture(SDL_Texture* (*)(SDL_Renderer*, int, int)) {}
 float HostWindow::px_per_mm() const { return 96.0f / 25.4f; }
 void HostWindow::set_presentation_anchor_top(bool) {}
 void HostWindow::set_camera_view(int,int,int,int) {}

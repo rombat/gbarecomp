@@ -75,6 +75,11 @@ public:
         virtual void scanline(const GbaPpu&, uint32_t y, uint16_t dispcnt,
                               const uint8_t* io, const uint8_t* vram,
                               const uint8_t* oam, const uint8_t* pal) = 0;
+        // The same line, as the compositor receives it: the affine references
+        // in `io` are the ones of this line.
+        virtual void composed_scanline(uint32_t /*y*/, uint16_t /*dispcnt*/,
+                                       const uint8_t* /*io*/, const uint8_t* /*vram*/,
+                                       const uint8_t* /*oam*/, const uint8_t* /*pal*/) {}
         virtual void frame_ready() = 0;
         virtual void restored() noexcept = 0;
     };

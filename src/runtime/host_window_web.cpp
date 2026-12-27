@@ -489,6 +489,7 @@ void HostWindow::set_view_margins(std::uint32_t l,std::uint32_t r,std::uint32_t 
     auto& b=*backend(impl_); b.margin_left=l; b.margin_right=r; b.margin_top=t; b.margin_bottom=bo;
 }
 void HostWindow::set_host_overlay(void (*overlay)(HostOverlay*)) { if(impl_) backend(impl_)->host_overlay=overlay; }
+void HostWindow::set_title_picture(SDL_Texture* (*)(SDL_Renderer*, int, int)) {}
 float HostWindow::px_per_mm() const { return impl_ ? geometry(*backend(impl_)).px_per_mm : 96.0f/25.4f; }
 void HostWindow::set_presentation_anchor_top(bool anchor_top) { if(impl_) backend(impl_)->shared.control.anchorTop=anchor_top?1:0; }
 void HostWindow::set_camera_view(int,int,int,int) {}

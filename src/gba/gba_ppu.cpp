@@ -3376,6 +3376,7 @@ void GbaPpu::render_scanline(uint32_t y,
         state.x += pb;
         state.y += pd;
     }
+    if (presentation_) presentation_->composed_scanline(y, dispcnt, affine_io.data(), vram, oam, pal);
 
     if (!rasterization_enabled_) return;
 #if defined(GBARECOMP_NATIVE_DRAW_JOBS)

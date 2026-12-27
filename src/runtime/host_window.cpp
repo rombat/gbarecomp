@@ -6,8 +6,8 @@
 #include "gba_native_draw_frame.h"
 #endif
 #include "host_capture.h"
-#if defined(GBARECOMP_ENABLE_HQ2X)
-#include "hq2x_filter.h"
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
+#include "pixel_filter_adapter.h"
 #endif
 #if defined(GBARECOMP_GBA_PAD_BINDS)
 #include "consoles/gba/gba_pad_binds.h"
@@ -48,6 +48,7 @@
 #if defined(GBARECOMP_HAVE_SDL2)
 
 #include <SDL.h>
+#include <recomp_input_sdl_wheel.h>
 #include <retro_presentation/sdl2.h>
 #include "audio_dc_blocker.h"
 #include "stereo_audio_stream.h"
@@ -133,11 +134,16 @@ struct HotkeyBind {
     Uint16      mods = 0;             // required KMOD_CTRL/ALT/SHIFT bits
 };
 
+// The gate is null for everything but a racing wheel.
+int controller_axis(SDL_GameController* controller, int axis, ri_pedal_gate* gate) {
+    return ri_sdl_controller_axis(controller, axis, gate);
+}
+
 constexpr int assist_pad_axis(int code, bool positive) {
     return 100 + code * 2 + (positive ? 1 : 0);
 }
 
-bool assist_pad_down(SDL_GameController* controller, int binding) {
+bool assist_pad_down(SDL_GameController* controller, int binding, ri_pedal_gate* gate) {
     if (!controller || !SDL_GameControllerGetAttached(controller)) return false;
     ri_device sample{};
     if (binding > 0 && binding < 100) {
@@ -148,7 +154,7 @@ bool assist_pad_down(SDL_GameController* controller, int binding) {
     } else if (binding >= 100) {
         const int axis = (binding - 100) / 2;
         if (axis >= SDL_CONTROLLER_AXIS_MAX || axis >= RI_MAX_AXES) return false;
-        sample.axes[axis] = SDL_GameControllerGetAxis(controller, static_cast<SDL_GameControllerAxis>(axis));
+        sample.axes[axis] = static_cast<int16_t>(controller_axis(controller, axis, gate));
     }
     return ri_binding_held(&sample, static_cast<uint32_t>(binding), 15999) != 0;
 }
@@ -360,8 +366,8 @@ HostWindow* g_haptic_window = nullptr;
 std::atomic<bool> g_settings_menu_requested{false};
 
 struct Backend {
-#if defined(GBARECOMP_ENABLE_HQ2X)
-    Hq2xFilter hq2x;
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
+    PixelFilter pixel_filter;
 #endif
     SDL_Window*   window   = nullptr;
     SDL_Renderer* renderer = nullptr;
@@ -381,6 +387,9 @@ struct Backend {
     SDL_GameController* controller = nullptr;
     SDL_Rect camera{};
     SDL_JoystickID      controller_id = -1;
+    bool                controller_wheel = false;
+    ri_pedal_gate       pedal_gate{};
+    ri_pedal_gate* wheel_gate() { return controller_wheel ? &pedal_gate : nullptr; }
     bool                controller_gyro = false;
     SDL_Sensor*         device_gyro = nullptr;
     bool                device_gyro_motion_logged = false;
@@ -570,6 +579,21 @@ struct Backend {
     PresentCadence cadence;
 };
 
+// Rewind and fast-forward default to the triggers, which are a wheel's pedals.
+// On a wheel a control that drives the game is not also an Assist shortcut.
+bool assist_control_down(Backend* b, int binding) {
+#if defined(GBARECOMP_GBA_PAD_BINDS)
+    if (b->controller_wheel && binding > 0) {
+        for (int i = 0; i < kRuiGbaPadSpec.count && i < 20; ++i) {
+            if (b->pad_buttons[i] >= 0 && binding == 1 + b->pad_buttons[i]) return false;
+            if (b->pad_axes[i] >= 0 &&
+                binding == assist_pad_axis(b->pad_axes[i], b->pad_axis_dirs[i] > 0)) return false;
+        }
+    }
+#endif
+    return assist_pad_down(b->controller, binding, b->wheel_gate());
+}
+
 void close_game_controller(Backend* b) {
     if (!b || !b->controller) return;
 #if SDL_VERSION_ATLEAST(2, 0, 14)
@@ -581,6 +605,8 @@ void close_game_controller(Backend* b) {
     b->controller = nullptr;
     b->controller_id = -1;
     b->controller_gyro = false;
+    b->controller_wheel = false;
+    b->pedal_gate = {};
 }
 
 #if defined(GBARECOMP_GBA_PAD_BINDS)
@@ -656,7 +682,16 @@ bool open_game_controller(Backend* b, int device_index) {
     b->controller = controller;
     SDL_Joystick* joystick = SDL_GameControllerGetJoystick(controller);
     b->controller_id = joystick ? SDL_JoystickInstanceID(joystick) : -1;
+    b->controller_wheel = ri_sdl_controller_is_wheel(controller) != 0;
+    b->pedal_gate = {};
 #if defined(GBARECOMP_GBA_PAD_BINDS)
+#if defined(RUI_PAD_BINDS_HAS_WHEEL)
+    if (b->controller_wheel) {
+        char wheel_guid[40];
+        SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(joystick), wheel_guid, sizeof(wheel_guid));
+        rui_pad_binds_note_wheel(wheel_guid);
+    }
+#endif
     load_controller_bindings(b);
 #endif
 #if SDL_VERSION_ATLEAST(2, 0, 14)
@@ -679,6 +714,7 @@ bool open_game_controller(Backend* b, int device_index) {
 // The controller the player chose when it's plugged in, any other one otherwise.
 void choose_game_controller(Backend* b) {
     if (!b) return;
+    ri_sdl_map_wheels();
 #if defined(GBARECOMP_GBA_PAD_BINDS)
     for (int i = 0; !b->preferred_pad_guid.empty() && i < SDL_NumJoysticks(); ++i) {
         char guid[40] = {};
@@ -2803,8 +2839,8 @@ bool HostWindow::drawable_size(int* width, int* height) const {
 }
 
 bool HostWindow::hd_jobs_available() {
-#if defined(GBARECOMP_ENABLE_HQ2X) && !defined(GBARECOMP_NATIVE_DRAW_JOBS)
-    if (hqx_scale()) return false; // The optional filter needs the CPU picture.
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS) && !defined(GBARECOMP_NATIVE_DRAW_JOBS)
+    if (pixel_filter() != PixelFilterKind::Off) return false; // The optional filter needs the CPU picture.
 #endif
 #if defined(GBARECOMP_GPU_HD_EXPERIMENT)
     if (!open_ || !impl_) return false;
@@ -2870,11 +2906,11 @@ bool HostWindow::present_native(const std::shared_ptr<const gba::GbaNativeDrawFr
         b->native_frame=previous ? nullptr : frame;
         b->native_scale=scale;
     }
-#if defined(GBARECOMP_ENABLE_HQ2X)
-    if(hqx_scale()) {
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
+    if(pixel_filter() != PixelFilterKind::Off) {
         std::vector<uint8_t> pixels;
         if(!b->hd_gpu->readback_native(pixels))return false;
-        // HQx is a host post-filter over GPU-rendered hardware primitives.
+        // Pixel smoothing is a host post-filter over GPU-rendered hardware primitives.
         // The normal presentation service retains color grading/filter order.
         present(pixels.data(),frame->width()*scale,frame->height()*scale);
         return true;
@@ -2901,11 +2937,12 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
     if (!rgb888 && !frame_texture) return;
     if (!sampled_w) sampled_w = unsigned(b->base_w);
     if (!sampled_h) sampled_h = unsigned(b->base_h);
-#if defined(GBARECOMP_ENABLE_HQ2X)
-    const unsigned hqx_factor = hqx_scale();
-    if (rgb888 && hqx_factor) {
-        if (const auto* filtered=b->hq2x.apply(rgb888,sampled_w,sampled_h,hqx_factor)) {
-            rgb888=filtered; sampled_w*=hqx_factor; sampled_h*=hqx_factor;
+#if defined(GBARECOMP_ENABLE_PIXEL_FILTERS)
+    const PixelFilterKind filter = pixel_filter();
+    if (rgb888 && filter != PixelFilterKind::Off) {
+        if (const auto* filtered=b->pixel_filter.apply(rgb888,sampled_w,sampled_h,filter)) {
+            rgb888=filtered;
+            sampled_w*=pixel_filter_scale(filter); sampled_h*=pixel_filter_scale(filter);
         }
     }
 #endif
@@ -3044,7 +3081,13 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
                 SDL_QueryTexture(frame_texture,nullptr,nullptr,&tw,&th);
                 SDL_Rect src{crop.x*tw/b->base_w,crop.y*th/b->base_h,
                              crop.w*tw/b->base_w,crop.h*th/b->base_h};
-                rp_sdl2_copy(b->presentation,frame_texture,&src,&destination,crop.w,crop.h,0);
+                // A camera view rarely fits the window a whole number of times.
+                // Nearest copying then doubles some rows only, and a sprite
+                // moving over still ground changes shape at every step.
+                if (b->linear_filter && !b->integer_scale)
+                    rp_sdl2_copy(b->presentation,frame_texture,&src,&destination,crop.w,crop.h,0);
+                else
+                    rp_sdl2_copy_even(b->presentation,frame_texture,&src,&destination);
             } else rp_sdl2_copy(b->presentation, frame_texture, nullptr, &destination,
                                 b->base_w, b->base_h, sharp_factor);
         }
@@ -3756,6 +3799,10 @@ HostWindow::Events HostWindow::pump() {
         } else if (e.type == SDL_APP_TERMINATING) {
             ev.terminating = true;
             ev.quit = true;
+        } else if (e.type == SDL_JOYDEVICEADDED) {
+            // SDL announces an unmapped wheel only as a joystick.
+            if (!b->controller && !SDL_IsGameController(e.jdevice.which))
+                choose_game_controller(b);
         } else if (e.type == SDL_CONTROLLERDEVICEADDED) {
             choose_game_controller(b);
         } else if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
@@ -3985,7 +4032,7 @@ HostWindow::Events HostWindow::pump() {
             bool pressed=b->pad_buttons[i]>=0 && SDL_GameControllerGetButton(
                 b->controller,(SDL_GameControllerButton)b->pad_buttons[i]);
             if(b->pad_axes[i]>=0) {
-                const int value=SDL_GameControllerGetAxis(b->controller,(SDL_GameControllerAxis)b->pad_axes[i]);
+                const int value=controller_axis(b->controller,b->pad_axes[i],b->wheel_gate());
                 pressed|=b->pad_axis_dirs[i]>0?value>=b->pad_deadzone:value<=-b->pad_deadzone;
             }
             if(pressed)keys&=static_cast<uint16_t>(~(1u<<kRuiGbaKeyBits[i%10]));
@@ -4018,7 +4065,7 @@ HostWindow::Events HostWindow::pump() {
             {9, SDL_CONTROLLER_BUTTON_LEFTSHOULDER},
         };
         for (const auto& binding : pad_map) {
-            if (assist_pad_down(b->controller, 1 + binding.button))
+            if (assist_pad_down(b->controller, 1 + binding.button, nullptr))
                 keys &= static_cast<uint16_t>(~(1u << binding.bit));
         }
 #endif
@@ -4109,13 +4156,13 @@ HostWindow::Events HostWindow::pump() {
     // immediately without HostWindow carrying a stale copy of that live state.
     const SDL_Scancode fast_sc = b->assist_key[1];
     if ((fast_sc > SDL_SCANCODE_UNKNOWN && fast_sc < SDL_NUM_SCANCODES &&
-         ks[fast_sc]) || assist_pad_down(b->controller, fast_forward_source(b)))
+         ks[fast_sc]) || assist_control_down(b, fast_forward_source(b)))
         ev.fast_forward = true;
 
     const SDL_Scancode rewind_sc = b->assist_key[0];
     const bool rewind_down =
         (rewind_sc > SDL_SCANCODE_UNKNOWN && rewind_sc < SDL_NUM_SCANCODES &&
-         ks[rewind_sc]) || assist_pad_down(b->controller, b->assist_pad[0]);
+         ks[rewind_sc]) || assist_control_down(b, b->assist_pad[0]);
     const Uint32 rewind_now = SDL_GetTicks();
     ev.rewind = rewind_down &&
         (!b->assist_rewind_was_down ||

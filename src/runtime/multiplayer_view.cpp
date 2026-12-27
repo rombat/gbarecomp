@@ -62,12 +62,12 @@ namespace {
 #define VIEW_GLOBALS(X) \
     X(gba::g_ws_tilemap_provider) X(gba::g_ws_bg_x_provider) \
     X(gba::g_ws_bg_x_provider_layers) X(gba::g_ws_bg_xy_provider) \
-    X(gba::g_ws_bg_xy_provider_layers) X(gba::g_ws_window_x_provider) X(gba::g_ws_affine_filter_enabled) \
+    X(gba::g_ws_bg_xy_provider_layers) X(gba::g_ws_bg_span_provider) X(gba::g_ws_window_x_provider) X(gba::g_ws_affine_filter_enabled) \
     X(gba::g_ws_affine_filter_provider) X(gba::g_ws_authored_margin_layers) \
     X(gba::g_ws_native_view_left) \
     X(gba::g_ws_pillarbox) X(gba::g_ws_pillarbox_left) X(gba::g_ws_pillarbox_right) \
     X(gba::g_ws_obj_x_provider) X(gba::g_ws_obj_attr_x_provider) X(gba::g_ws_obj_attr_y_provider) \
-    X(gba::g_ws_obj_native_clip) X(gba::g_ws_obj_margin_provider) X(gba::g_ws_obj_x_period_provider) \
+    X(gba::g_ws_obj_native_clip) X(gba::g_ws_obj_world_bounds_provider) X(gba::g_ws_obj_margin_provider) X(gba::g_ws_obj_x_period_provider) \
     X(gba::g_ws_obj_window_x_provider) \
     X(g_ws_extra) X(g_ws_extra_left) X(g_ws_extra_right) X(g_ws_view_width)
 // std::tuple avoids duplicating the provider signatures or aliases.

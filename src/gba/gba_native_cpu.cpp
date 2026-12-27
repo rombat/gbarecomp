@@ -1,6 +1,7 @@
 #include "gba_native_draw_frame.h"
 #include "gba_native_raster.h"
 #include "gba_color.h"
+#include "gba_blend.h"
 #include "gba_ui_layers.h"
 #include "foreign_presentation_internal.h"
 #include <algorithm>
@@ -12,7 +13,7 @@ using Frame = GbaNativeDrawFrame;
 unsigned half(std::span<const std::uint8_t> data, unsigned offset) {
     return data[offset] | (unsigned(data[offset + 1]) << 8);
 }
-template<class T> void validate_width(const std::vector<T>& values, unsigned width) {
+template<class Row> void validate_width(const Row& values, unsigned width) {
     if (!values.empty() && values.size() != width)
         throw std::invalid_argument("native row policy width mismatch");
 }
@@ -119,7 +120,7 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                     const bool text_layer = mode == 0 || (mode == 1 && layer < 2);
                     if (!native_row && !text_layer) continue;
                     const auto sample = policy.backgrounds[layer].empty()
-                        ? Frame::BackgroundSample{hx, line.native_y, 0, 0} : policy.backgrounds[layer][x];
+                        ? Frame::BackgroundSample{hx, line.native_y, 0, 0} : policy.backgrounds[layer].at(x, line.native_y);
                     if (sample.flags & Frame::BgSuppress) continue;
                     if (policy.foreign_background && !(sample.flags & Frame::BgForeignHud)) continue;
                     const bool authored = sample.flags & Frame::BgAuthoredMargin;
@@ -144,7 +145,7 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                         }
                     }
                     auto candidate = native_background_pixel(memory, layer, std::int64_t(sample.x) * 256,
-                        std::int64_t(sample.y) * 256, sample.flags & Frame::BgTileOverride ? sample.tile_entry : -1, filter, affine);
+                        std::int64_t(sample.y) * 256, sample.flags & Frame::BgTileOverride ? int(sample.tile_entry) : -1, filter, affine);
                     const unsigned blend_control = !policy.authoritative_windows && (sample.flags & Frame::BgXYRemapped)
                         ? raw_window(sample.x, sample.y, sample.x) : control;
                     candidate.target1 = candidate.target1 && (blend_control & 32);
@@ -159,11 +160,14 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                         0x10000, 2, bool((control & 32) && (blend & 4)), bool(blend & 0x400), true};
                     second = old;
                 }
+                NativeRasterPixel object_pixel;
                 if (display & 0x1000) for (unsigned object = 0; object < 128; ++object) {
                     const auto& placement = policy.objects[object];
                     if (placement.captured && !placement.enabled) continue;
                     if (!native_row && (!placement.captured || !placement.authored_y)) continue;
                     if (policy.native_obj_clip && (hx < 0 || hx >= 240)) continue;
+                    if (policy.world_bounds && margin && !placement.screen_space &&
+                        (hx < policy.world_left || hx >= policy.world_right)) continue;
                     if (!(control & 16) && !(placement.authored_y && policy.authored_margin_layers && margin && !policy.authoritative_windows)) continue;
                     const unsigned a0 = half(line.oam, object * 8), a1 = half(line.oam, object * 8 + 2);
                     int ox = a1 & 511, oy = a0 & 255;
@@ -171,16 +175,21 @@ std::vector<std::uint8_t> render_ui_snapshot(const Frame& frame, unsigned scale 
                     if (oy >= 160) oy -= 256;
                     if (placement.captured) { ox = placement.x; oy = placement.y; }
                     const int source_x = placement.repeat_native_x ? modulo(hx, 240) : hx;
+                    const unsigned priority = (half(line.oam, object * 8 + 4) >> 10) & 3;
+                    if (!blend::object_can_change(object_pixel.valid, object_pixel.key, priority)) continue;
                     unsigned mode = 0;
+                    bool covered = false;
                     auto candidate = native_object_pixel(memory, object, source_x, line.native_y, ox, oy,
-                        placement.captured ? placement.scale_q8 : 256, &mode);
-                    if (mode == 2) continue;
+                        placement.captured ? placement.scale_q8 : 256, &mode, &covered);
+                    // An opaque OBJ-window dot only sets the native stencil.
+                    if (!covered || (mode == 2 && (candidate.valid || margin))) continue;
                     // An OBJ is an ordinary 1st target inside an effect window.
                     // Semi-transparent OBJ (candidate.semi) forces alpha even
                     // when the window disables effects. Visibility is separate.
                     candidate.target1 = candidate.target1 && (control & 32);
-                    native_insert_pixel(top, second, candidate);
+                    blend::cover_object(object_pixel, priority, candidate.valid, candidate);
                 }
+                native_insert_pixel(top, second, object_pixel);
                 if (!policy.margin_objects.empty() && policy.margin_objects[x].valid) {
                     const auto& p = policy.margin_objects[x];
                     if (p.bypass_window || (control & (1u << p.layer))) {

@@ -1402,6 +1402,7 @@ target_link_libraries(thumb_tests PRIVATE gbarecomp_armv4t)
 add_test(NAME thumb_tests COMMAND thumb_tests)
 
 add_gbarecomp_runtime_stack_test(bus_tests tests/bus/test_main.cpp)
+add_gbarecomp_runtime_stack_test(tcp_step_inst_tests tests/debug/tcp_step_inst_test.cpp)
 
 add_executable(draw_memory_tests tests/ppu/draw_memory_test.cpp)
 target_include_directories(draw_memory_tests PRIVATE src/gba)
@@ -1478,6 +1479,7 @@ target_link_libraries(native_region_tests PRIVATE gbarecomp_armv4t)
 add_test(NAME native_region_contract COMMAND native_region_tests)
 
 add_gbarecomp_runtime_stack_test(bridge_iret_tests tests/runtime/bridge_iret_test.cpp)
+add_gbarecomp_runtime_stack_test(irq_return_pending_tests tests/runtime/irq_return_pending_test.cpp)
 if(GBARECOMP_NATIVE_REGIONS)
     add_gbarecomp_runtime_stack_test(native_region_admission_tests tests/runtime/native_region_admission_test.cpp)
     set_tests_properties(native_region_admission_tests PROPERTIES SKIP_RETURN_CODE 77)
@@ -1779,7 +1781,8 @@ if(GBARECOMP_SDL2_OK AND EXISTS "${GBARECOMP_RUNTIME_UI_ROOT}/src/consoles/gba/g
         tools/bios_smoke/dispatch_stub.cpp)
     target_link_gbarecomp_runtime_stack(gba_controller_menu_contract_tests)
     recomp_target_launcher_ui(gba_controller_menu_contract_tests CONSOLE gba)
-    target_compile_features(gba_controller_menu_contract_tests PRIVATE cxx_std_20)  # the launcher asks for 17
+    # The launcher seam includes the native frame API, which requires C++20.
+    target_compile_features(gba_controller_menu_contract_tests PRIVATE cxx_std_20)
     add_test(NAME gba_controller_menu_contract COMMAND gba_controller_menu_contract_tests
         "${CMAKE_CURRENT_BINARY_DIR}/controller-contract-fixture")
     set_tests_properties(gba_controller_menu_contract PROPERTIES SKIP_RETURN_CODE 77)
@@ -1791,6 +1794,17 @@ if(GBARECOMP_SDL2_OK AND EXISTS "${GBARECOMP_RUNTIME_UI_ROOT}/src/consoles/gba/g
     add_test(NAME gba_menu_bindings_contract COMMAND gba_menu_bindings_contract_tests
         "${CMAKE_CURRENT_BINARY_DIR}/menu-bindings-fixture")
     set_tests_properties(gba_menu_bindings_contract PROPERTIES SKIP_RETURN_CODE 77)
+    file(STRINGS "${GBARECOMP_RUNTIME_UI_ROOT}/src/common/pad_binds.h" _rui_wheel_binds REGEX "RUI_PAD_BINDS_HAS_WHEEL")
+    if(_rui_wheel_binds)
+        add_executable(gba_racing_wheel_contract_tests tests/host_input/racing_wheel_contract.cpp
+            tools/bios_smoke/dispatch_stub.cpp)
+        target_link_gbarecomp_runtime_stack(gba_racing_wheel_contract_tests)
+        recomp_target_launcher_ui(gba_racing_wheel_contract_tests CONSOLE gba)
+        target_compile_features(gba_racing_wheel_contract_tests PRIVATE cxx_std_20)
+        add_test(NAME gba_racing_wheel_contract COMMAND gba_racing_wheel_contract_tests
+            "${CMAKE_CURRENT_BINARY_DIR}/racing-wheel-fixture")
+        set_tests_properties(gba_racing_wheel_contract PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT APPLE)
         if(GBARECOMP_ENABLE_MODS)
             add_executable(mod_native_save_path_tests tests/mod_runtime/native_save_path_test.cpp
@@ -1810,7 +1824,7 @@ if(GBARECOMP_SDL2_OK AND EXISTS "${GBARECOMP_RUNTIME_UI_ROOT}/src/consoles/gba/g
     endif()
 endif()
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/hq2x.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/pixel_filters.cmake")
 
 target_link_libraries(diagnostic_replay_tests PRIVATE recomp_diagnostics_core)
 foreach(mod_test IN ITEMS codebreaker_memory_tests cartridge_mod_state_tests mod_rom_data_tests mod_runtime_tests mod_resource_ui_tests mod_diagnostics_ui_tests)

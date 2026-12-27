@@ -314,6 +314,14 @@ extern "C" unsigned g_ws_bg_x_provider_layers;
 extern "C" int (*g_ws_bg_xy_provider)(int bg, int x, int y, int* source_x, int* source_y);
 extern "C" unsigned g_ws_bg_xy_provider_layers;
 
+// Optional promise that lets the expanded renderer ask the BG hooks above once
+// per area instead of once per sample. Input is native-relative. Return 1 with
+// the size of the area right of and below (x,y), that sample included, in which
+// the installed X or XY hook keeps answering 0 or keeps answering -1 and the
+// tilemap hook keeps its action and entry. Return 0 to ask for each sample.
+// The promise covers one moment; rows drawn later are asked again.
+extern "C" int (*g_ws_bg_span_provider)(int bg, int x, int y, int* columns, int* rows);
+
 // Optional authoritative WIN0/WIN1 mapping for expanded horizontal output.
 // Input X is physical output X minus the native viewport's left offset; Y
 // retains its native-relative scanline. Return 0 to keep X, or 1 to use
@@ -407,6 +415,14 @@ extern "C" int (*g_ws_obj_attr_y_provider)(int oam_index,
 // providers above run first and may re-place known-safe sprites. Default 0
 // keeps the established expanded-viewport OBJ test.
 extern "C" int g_ws_obj_native_clip;
+// Opt-in world edge for expanded rendering. Return 1 with the native-relative
+// half-open X range that holds world content on this row (empty when the row
+// lies outside the world). World OBJ dots in the margins outside it are not
+// drawn, so a sprite parked past a room edge stays as hidden as on hardware.
+// The native 240x160 screen is never clipped. A sprite the attr_x provider
+// placed with kWsObjScreenSpace is exempt.
+constexpr int kWsObjScreenSpace = 2;
+extern "C" int (*g_ws_obj_world_bounds_provider)(int screen_y, int* left, int* right);
 
 // Optional display-only continuation of a cyclic native scanline. Return 240
 // for a world OBJ whose visible native texels should repeat into wide margins,

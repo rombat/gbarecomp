@@ -261,6 +261,13 @@ void test_sram_controller_and_snapshot() {
 }
 
 struct SnapshotModValue { uint32_t value = 0; int restores = 0; };
+struct RestoreCounter final : gba::GbaPpu::PresentationObserver {
+    uint32_t restores = 0;
+    void scanline(const gba::GbaPpu&, uint32_t, uint16_t, const uint8_t*, const uint8_t*,
+                  const uint8_t*, const uint8_t*) override {}
+    void frame_ready() override {}
+    void restored() noexcept override { ++restores; }
+};
 bool snapshot_mod_save(void* user, gbarecomp::debug::SnapshotWriter& out, std::string*) {
     out.u32(static_cast<SnapshotModValue*>(user)->value);
     return true;
@@ -356,6 +363,14 @@ void test_older_snapshots_rejected_before_restore() {
                debug::load_state(v1_path.string().c_str(), context, &error), true);
     check_eq("snapshot_native_gpu", "guest restored", bus.read8(0x02000000u), 0x11u);
 #endif
+
+    // What an observer kept belongs to the frame before the load.
+    RestoreCounter observer;
+    ppu.set_presentation_observer(&observer);
+    check_bool("snapshot_observer", "load",
+               debug::load_state(v2_path.string().c_str(), context, &error), true);
+    ppu.set_presentation_observer(nullptr);
+    check_eq("snapshot_observer", "told once", observer.restores, 1u);
 
     // Old layouts are disposable, including for an empty provider catalog.
     bus.write8(0x02000000u, 0xaa);

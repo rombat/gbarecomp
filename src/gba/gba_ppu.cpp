@@ -237,6 +237,7 @@ void GbaPpu::deserialize(gbarecomp::debug::SnapshotReader& r) {
     // The snapshot format predates the PPU's internal affine reference
     // accumulator. Reconstruct it from live BGxX/Y on the next scanline.
     affine_line_ = {};
+    if (presentation_) presentation_->restored();
 }
 
 void GbaPpu::reset() {

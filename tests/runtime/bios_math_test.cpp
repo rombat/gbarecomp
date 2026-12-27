@@ -95,7 +95,21 @@ int main() {
             ++checks;
         }
     }
+    // Sqrt rounds down, so every result changes at a perfect square.
+    for (uint32_t root = 1; root <= 0xFFFFu; ++root) {
+        const uint32_t square = root * root;
+        for (const uint32_t input : {square - 1u, square, root == 0xFFFFu ? 0xFFFFFFFFu : square + 1u}) {
+            g_cpu.R[0] = input;
+            charged_cycles = 0;
+            const uint32_t expected = input < square ? root - 1u : root;
+            if (!g_bios_hle_hook(8u) || !charged_cycles || g_cpu.R[0] != expected) {
+                std::fprintf(stderr, "Sqrt(%u) gave %u, not %u\n", input, g_cpu.R[0], expected);
+                return 6;
+            }
+            ++checks;
+        }
+    }
     gba::bios_hle_set_mode(gba::BiosHleMode::Off);
     if (g_bios_hle_hook) return 3;
-    std::printf("BIOS Div/DivArm: %u exact boundary caller-register checks; no memory effects\n",checks);
+    std::printf("BIOS Div/DivArm/Sqrt: %u exact checks; no memory effects\n",checks);
 }

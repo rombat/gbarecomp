@@ -39,10 +39,7 @@ DROP_FLAGS = {"--launcher", "--no-launcher", "--window", "--no-window", "--fulls
 VALUE_FLAGS = DROP_VALUE_FLAGS | {"--view-width", "--widescreen", "--gyro-sensitivity",
                                   "--sharp-filter", "--linear-filter", "--affine-filter",
                                   "--screen", "--volume", "--audio-rate", "--integer-scale",
-                                  "--scanlines", "--scanline-strength", "--internal-resolution",
-                                  "--capture-out", "--capture-size", "--capture-from", "--capture-to",
-                                  "--capture-every", "--capture-format", "--capture-wav",
-                                  "--input-script", "--exit-at-frame"}
+                                  "--scanlines", "--scanline-strength", "--internal-resolution"}
 
 
 def chain(first: Path):

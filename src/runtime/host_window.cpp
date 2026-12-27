@@ -2239,6 +2239,12 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
 #if !defined(GBARECOMP_NATIVE_DRAW_JOBS)
     if (!b->renderer) {
         std::fprintf(stderr, "host_window: accelerated renderer failed: %s\n", SDL_GetError());
+        // The driver asked for by hint may not run on this machine, and SDL
+        // tries no other one while the hint is there.
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "");
+        b->renderer = SDL_CreateRenderer(b->window, -1, SDL_RENDERER_ACCELERATED);
+    }
+    if (!b->renderer) {
         b->renderer = SDL_CreateRenderer(b->window, -1, SDL_RENDERER_SOFTWARE);
     }
 #endif

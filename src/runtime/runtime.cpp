@@ -5047,12 +5047,21 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         else out.clear();
     };
     diag_host.save_write_seq = [&]() -> uint64_t { return bus.save().write_seq(); };
+    bool title_view_taken = false;
     const auto take_title_view = [&]() {
+        title_view_taken = true;
         if (!opts.title_view) return;
         opts.title_view->frame_width = opts.title_view->width;
         opts.title_view->frame_height = opts.title_view->height;
     };
     take_title_view();
+    // Recording takes the view with the input. Frames it leaves out, while its
+    // storage is behind, take it here: a new checkpoint follows them.
+    const auto begin_diagnostic_frame = [&](char site, bool repeated) {
+        title_view_taken = false;
+        diag.frame_begin(site);
+        if (!title_view_taken && !repeated && !diag.playing()) take_title_view();
+    };
     diag_host.capture_input = [&](DiagnosticFrameInput& in) {
         // The register the guest reads, not the host latch behind it.
         in.keyinput = static_cast<uint16_t>(
@@ -5242,8 +5251,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 // Every host input for the next frame is final here.
                 {
                     const uint64_t fp_db = FramePhaseRing::now_ns();
-                    if (!diag.recording() && !diag.playing()) take_title_view();
-                    diag.frame_begin('h');
+                    begin_diagnostic_frame('h', repeated_boundary);
                     frame_phase.diag_begin_ns += FramePhaseRing::now_ns() - fp_db;
                 }
                 if (diag.playing() && (diag.finished() || diag.failed()))
@@ -5695,8 +5703,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                     apply_input_replay();
                 {
                     const uint64_t fp_db = FramePhaseRing::now_ns();
-                    if (!diag.recording() && !diag.playing()) take_title_view();
-                    diag.frame_begin('l');
+                    begin_diagnostic_frame('l', repeated_boundary);
                     frame_phase.diag_begin_ns += FramePhaseRing::now_ns() - fp_db;
                 }
                 if (diag.playing() && (diag.finished() || diag.failed()))

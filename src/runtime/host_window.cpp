@@ -1700,8 +1700,11 @@ void follow_title_view(Backend* b) {
     const TitleView view = *b->title_view;
     if (view.width != b->logical_view.width || view.height != b->logical_view.height) {
         b->logical_view = view;
-        if (!b->expanded_view && !b->resize_driven_view && !b->integer_scale)
+        if (!b->expanded_view && !b->resize_driven_view && !b->integer_scale) {
+            // The menu leaves a viewport of the old size behind, and it outlives a new logical size.
+            SDL_RenderSetViewport(b->renderer, nullptr);
             SDL_RenderSetLogicalSize(b->renderer, view.width, view.height);
+        }
     }
     // An unattended capture asks for its own window size.
     int capture_w = 0, capture_h = 0;

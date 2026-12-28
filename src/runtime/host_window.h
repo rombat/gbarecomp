@@ -35,6 +35,7 @@ struct SDL_Texture;
 namespace gba { class GbaNativeDrawFrame; }
 
 namespace gbarecomp {
+struct TitleView;
 
 class HostOverlay;
 
@@ -163,8 +164,10 @@ public:
                           std::uint32_t top, std::uint32_t bottom);
     // Game-owned host overlay, drawn each present (null = none).
     void set_host_overlay(void (*overlay)(HostOverlay*));
-    // Title-owned picture, see RunOptions::title_picture (null = none).
-    void set_title_picture(SDL_Texture* (*picture)(SDL_Renderer*, int, int));
+    // Title-owned picture and its size, see RunOptions::title_picture and
+    // title_view (null = none, and the engine's own size).
+    void set_title_picture(SDL_Texture* (*picture)(SDL_Renderer*, int, int),
+                           const TitleView* view);
     // Physical density of the window's display (drawable px per mm).
     float px_per_mm() const;
     // Portrait presentations may anchor the image to the top edge so host

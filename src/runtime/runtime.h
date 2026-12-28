@@ -19,6 +19,7 @@ struct SDL_Texture;
 
 namespace gbarecomp {
 struct GbaNetplayLaunch;
+struct TitleView;
 struct ViewGeometry;
 
 enum class ModRomDataResult { Unchanged, Prepared, Failed, PreparedNativeProgram };
@@ -259,6 +260,16 @@ struct RunOptions {
     // every present with the size it will cover, in pixels. The texture stays
     // the title's. Null shows the engine's picture. Guest thread.
     SDL_Texture* (*title_picture)(SDL_Renderer* renderer, int width, int height) = nullptr;
+    // Optional size of that picture, in GBA pixels. The window follows it, and
+    // the engine keeps drawing its own at 240x160. Diagnostic recordings store
+    // it with each frame and playback writes it back here, so whatever the title
+    // changes in the game for a larger view must depend on frame_width and
+    // frame_height alone. 240x160 at least. Touch controls and host overlays
+    // don't follow it: they still count in the engine's own picture.
+    TitleView* title_view = nullptr;
+    // Optional value for g_runtime_thumb_alu_imm_override, which run_game clears.
+    int (*thumb_alu_immediate_override)(std::uint32_t pc, std::uint32_t original,
+                                        std::uint32_t* out) = nullptr;
 
     // Optional game-owned debug TCP commands (JSON line in, JSON line out).
     // Return non-zero when the request was handled and `reply` was written

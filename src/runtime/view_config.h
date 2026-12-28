@@ -16,6 +16,17 @@ struct ViewGeometry {
     std::uint32_t extra_bottom = 0;
 };
 
+// Size of a title-owned picture, see RunOptions::title_view.
+struct TitleView {
+    // The picture and the window. The title may change it at any time.
+    int width = 240;
+    int height = 160;
+    // The same, taken by the engine when a guest frame starts and kept until
+    // the next one. This is what a recording holds.
+    int frame_width = 240;
+    int frame_height = 160;
+};
+
 inline bool legacy_extra_to_view_width(int extra_per_side, int* width) {
     if (!width || extra_per_side < 0 ||
         extra_per_side > (std::numeric_limits<int>::max() - 240) / 2) {

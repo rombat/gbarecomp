@@ -1547,7 +1547,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     gba::g_ws_pillarbox_left = 0;
     gba::g_ws_pillarbox_right = 0;
     g_runtime_fn_entry_hook = nullptr;
-    g_runtime_thumb_alu_imm_override = nullptr;
+    g_runtime_thumb_alu_imm_override = opts.thumb_alu_immediate_override;
     g_runtime_bus_read_override = nullptr;
     Args args;
 
@@ -3802,7 +3802,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
               }
         }
         win.set_host_overlay(opts.host_overlay);
-        win.set_title_picture(opts.title_picture);
+        win.set_title_picture(opts.title_picture, opts.title_view);
         win.set_view_margins(ppu.view_extra_left(), ppu.view_extra_right(),
                              ppu.view_extra_top(), ppu.view_extra_bottom());
         touch_window = &win;
@@ -5047,6 +5047,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         else out.clear();
     };
     diag_host.save_write_seq = [&]() -> uint64_t { return bus.save().write_seq(); };
+    const auto take_title_view = [&]() {
+        if (!opts.title_view) return;
+        opts.title_view->frame_width = opts.title_view->width;
+        opts.title_view->frame_height = opts.title_view->height;
+    };
+    take_title_view();
     diag_host.capture_input = [&](DiagnosticFrameInput& in) {
         // The register the guest reads, not the host latch behind it.
         in.keyinput = static_cast<uint16_t>(
@@ -5054,6 +5060,16 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         in.gyro = bus.gyro().active() ? bus.gyro().sample_offset() : 0;
         in.solar = bus.solar().active() ? bus.solar().diagnostic_brightness() : -1;
         if (bus.rtc().active()) in.rtc = bus.rtc().diagnostic_host_seconds();
+        if (opts.title_view) {
+            take_title_view();
+            in.width = static_cast<uint16_t>(opts.title_view->frame_width);
+            in.height = static_cast<uint16_t>(opts.title_view->frame_height);
+            in.extra_left = static_cast<uint16_t>((in.width - 240) / 2);
+            in.extra_right = static_cast<uint16_t>(in.width - 240 - in.extra_left);
+            in.extra_top = static_cast<uint16_t>((in.height - 160) / 2);
+            in.extra_bottom = static_cast<uint16_t>(in.height - 160 - in.extra_top);
+            return;
+        }
         in.width = static_cast<uint16_t>(ppu.render_width());
         in.height = static_cast<uint16_t>(ppu.render_height());
         in.extra_left = static_cast<uint16_t>(ppu.view_extra_left());
@@ -5068,6 +5084,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         if (bus.solar().active()) bus.solar().set_diagnostic_brightness(in.solar);
         if (bus.rtc().active() && in.rtc != std::numeric_limits<int64_t>::min())
             bus.rtc().set_diagnostic_host_seconds(in.rtc);
+        if (opts.title_view) {
+            opts.title_view->width = in.width;
+            opts.title_view->height = in.height;
+            take_title_view();
+            return;
+        }
         ViewGeometry geometry;
         geometry.width = in.width;
         geometry.height = in.height;
@@ -5220,6 +5242,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                 // Every host input for the next frame is final here.
                 {
                     const uint64_t fp_db = FramePhaseRing::now_ns();
+                    if (!diag.recording() && !diag.playing()) take_title_view();
                     diag.frame_begin('h');
                     frame_phase.diag_begin_ns += FramePhaseRing::now_ns() - fp_db;
                 }
@@ -5672,6 +5695,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                     apply_input_replay();
                 {
                     const uint64_t fp_db = FramePhaseRing::now_ns();
+                    if (!diag.recording() && !diag.playing()) take_title_view();
                     diag.frame_begin('l');
                     frame_phase.diag_begin_ns += FramePhaseRing::now_ns() - fp_db;
                 }

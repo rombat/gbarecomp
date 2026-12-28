@@ -37,6 +37,7 @@
 #include "presentation_settings.h"
 #include "ini_file.h"
 #include "touch_input.h"
+#include "view_config.h"
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "recomp_runtime_ui.h"
 #if __has_include("recomp_camera.h")
@@ -438,6 +439,8 @@ struct Backend {
     PresentationLayout last_layout{};
     void (*host_overlay)(HostOverlay*) = nullptr;
     SDL_Texture* (*title_picture)(SDL_Renderer*, int, int) = nullptr;
+    const TitleView* title_view = nullptr;
+    TitleView logical_view, window_view;  // the ones SDL and the window were last sized for
     bool anchor_top = false;         // portrait: image at the top edge
     bool black_bars = false;
     bool insets_from_env = false;    // GBARECOMP_SAFE_INSETS overrides platform
@@ -1686,9 +1689,37 @@ void render_host_layers(Backend* b) {
     SDL_SetRenderDrawBlendMode(b->renderer, SDL_BLENDMODE_NONE);
 }
 
+// The size the picture is laid out at: the title's when it gives one.
+int picture_width(const Backend* b) { return b->title_view ? b->title_view->width : b->base_w; }
+int picture_height(const Backend* b) { return b->title_view ? b->title_view->height : b->base_h; }
+
+#if !defined(__ANDROID__)
+// The window and SDL's logical size follow the title's view.
+void follow_title_view(Backend* b) {
+    if (!b->title_view) return;
+    const TitleView view = *b->title_view;
+    if (view.width != b->logical_view.width || view.height != b->logical_view.height) {
+        b->logical_view = view;
+        if (!b->expanded_view && !b->resize_driven_view && !b->integer_scale)
+            SDL_RenderSetLogicalSize(b->renderer, view.width, view.height);
+    }
+    // An unattended capture asks for its own window size.
+    int capture_w = 0, capture_h = 0;
+    gbarecomp::capture::window_size(&capture_w, &capture_h);
+    if (capture_w > 0 && capture_h > 0) return;
+    // A change made in fullscreen reaches the window on the way out.
+    if (!b->fullscreen && (view.width != b->window_view.width || view.height != b->window_view.height)) {
+        b->window_view = view;
+        SDL_SetWindowSize(b->window, view.width * b->scale, view.height * b->scale);
+        SDL_SetWindowPosition(b->window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
+}
+#endif
+
 // The presentation rectangle every present path uses, so touch mapping and
 // host chrome follow exactly what was drawn.
 PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_h) {
+    const int view_w = picture_width(b), view_h = picture_height(b);
     int drawable_w = 0;
     int drawable_h = 0;
 #if defined(__ANDROID__)
@@ -1701,7 +1732,7 @@ PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_
     // for input mapping; reserving fixed side rails shrinks pad-only games
     // even when the player uses a controller or hides the pad.
     PresentationLayout layout = compute_adaptive_presentation_layout(
-        drawable_w, drawable_h, b->base_w, b->base_h);
+        drawable_w, drawable_h, view_w, view_h);
 #else
     PresentationLayout layout{};
     if (!b->expanded_view && !b->resize_driven_view) {
@@ -1709,17 +1740,17 @@ PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_
         if (SDL_GetRendererOutputSize(b->renderer, &drawable_w, &drawable_h) != 0)
             SDL_GetWindowSize(b->window, &drawable_w, &drawable_h);
         if (drawable_w > 0 && drawable_h > 0) {
-            const float want = static_cast<float>(b->base_w) / b->base_h;
+            const float want = static_cast<float>(view_w) / view_h;
             const float real = static_cast<float>(drawable_w) / drawable_h;
             if (std::fabs(want - real) < 0.0001f) {
                 layout = {0, 0, drawable_w, drawable_h, 0};
             } else if (want > real) {
-                const float scale = static_cast<float>(drawable_w) / b->base_w;
-                const int h = static_cast<int>(std::floor(b->base_h * scale));
+                const float scale = static_cast<float>(drawable_w) / view_w;
+                const int h = static_cast<int>(std::floor(view_h * scale));
                 layout = {0, (drawable_h - h) / 2, drawable_w, h, 0};
             } else {
-                const float scale = static_cast<float>(drawable_h) / b->base_h;
-                const int w = static_cast<int>(std::floor(b->base_w * scale));
+                const float scale = static_cast<float>(drawable_h) / view_h;
+                const int w = static_cast<int>(std::floor(view_w * scale));
                 layout = {(drawable_w - w) / 2, 0, w, drawable_h, 0};
             }
         }
@@ -1736,12 +1767,12 @@ PresentationLayout current_presentation_layout(Backend* b, int* out_w, int* out_
             SDL_GetWindowSize(b->window, &drawable_w, &drawable_h);
         }
         layout = b->resize_driven_view
-            ? compute_adaptive_presentation_layout(drawable_w, drawable_h, b->base_w, b->base_h)
-            : compute_presentation_layout(drawable_w, drawable_h, b->base_w, b->base_h);
+            ? compute_adaptive_presentation_layout(drawable_w, drawable_h, view_w, view_h)
+            : compute_presentation_layout(drawable_w, drawable_h, view_w, view_h);
     }
 #endif
     if (b->integer_scale)
-        layout = compute_integer_presentation_layout(drawable_w, drawable_h, b->base_w, b->base_h);
+        layout = compute_integer_presentation_layout(drawable_w, drawable_h, view_w, view_h);
     // Portrait top anchoring (per-present game request): the image hugs the
     // top safe edge so host-drawn controls get all of the space below it.
 #if defined(__ANDROID__)
@@ -3029,6 +3060,9 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
 #endif
     int drawable_w = 0;
     int drawable_h = 0;
+#if !defined(__ANDROID__)
+    follow_title_view(b);
+#endif
     PresentationLayout layout =
         current_presentation_layout(b, &drawable_w, &drawable_h);
     const auto& crop=b->camera;
@@ -3056,9 +3090,19 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
     b->last_drawable_w = drawable_w;
     b->last_drawable_h = drawable_h;
     b->last_layout = layout;
-    if (b->title_picture) {
-        if (SDL_Texture* own = b->title_picture(b->renderer, layout.width, layout.height)) frame_texture = own;
-    }
+    const bool own_picture = [&] {
+        SDL_Texture* const own =
+            b->title_picture ? b->title_picture(b->renderer, layout.width, layout.height) : nullptr;
+        if (own) frame_texture = own;
+        return own != nullptr;
+    }();
+    // The engine's picture keeps its shape in the middle of a larger view.
+    const int view_w = picture_width(b), view_h = picture_height(b);
+    const auto middle = [&](int x, int y, int w, int h) {
+        if (own_picture) return SDL_Rect{x, y, w, h};
+        const int inner_w = w * b->base_w / view_w, inner_h = h * b->base_h / view_h;
+        return SDL_Rect{x + (w - inner_w) / 2, y + (h - inner_h) / 2, inner_w, inner_h};
+    };
     if (presentation_changed && b->touch_controls) {
         // Drawable-pixel pad geometry, so device validation can press pad
         // buttons without hard-coding a layout (tools/validate-*.ps1).
@@ -3075,16 +3119,17 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
     }
     if (touch_input_enabled(b)) publish_touch_presentation(b);
 #if defined(__ANDROID__)
-    const SDL_Rect destination{layout.x, layout.y, layout.width, layout.height};
+    const SDL_Rect destination = middle(layout.x, layout.y, layout.width, layout.height);
     SDL_RenderCopy(b->renderer, frame_texture, nullptr, &destination);
 #else
     if (!b->expanded_view && !b->resize_driven_view && !b->integer_scale) {
-        SDL_RenderCopy(b->renderer, frame_texture, nullptr, nullptr);
+        const bool whole = own_picture || (view_w == b->base_w && view_h == b->base_h);
+        const SDL_Rect destination = middle(0, 0, view_w, view_h);
+        SDL_RenderCopy(b->renderer, frame_texture, nullptr, whole ? nullptr : &destination);
     } else {
         if (layout.width > 0 && layout.height > 0) {
-            const SDL_Rect destination = {
-                layout.x, layout.y, layout.width, layout.height};
-            const int sharp_factor = b->sharp_filter && sampled_w == unsigned(b->base_w) && sampled_h == unsigned(b->base_h)
+            const SDL_Rect destination = middle(layout.x, layout.y, layout.width, layout.height);
+            const int sharp_factor = b->sharp_filter && !own_picture && sampled_w == unsigned(b->base_w) && sampled_h == unsigned(b->base_h)
                 ? compute_sharp_prescale_factor(layout, b->base_w, b->base_h) : 0;
             if (cropped) {
                 int tw=0,th=0;
@@ -3105,7 +3150,7 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
 #endif
     // Present-time CRT-style bands never alter the guest framebuffer or HD
     // readback. At less than 2x there is no room for a dark half-scanline.
-    if (b->scanlines && b->scanline_strength > 0 && layout.height >= b->base_h * 2) {
+    if (b->scanlines && b->scanline_strength > 0 && layout.height >= view_h * 2) {
         int logical_w = 0, logical_h = 0;
         SDL_RenderGetLogicalSize(b->renderer, &logical_w, &logical_h);
         SDL_RenderSetLogicalSize(b->renderer, 0, 0);
@@ -3113,9 +3158,9 @@ void HostWindow::present(const uint8_t* rgb888, unsigned sampled_w, unsigned sam
         SDL_SetRenderDrawBlendMode(b->renderer, SDL_BLENDMODE_BLEND);
         SDL_SetRenderDrawColor(b->renderer, 0, 0, 0,
             static_cast<Uint8>(b->scanline_strength * 255 / 100));
-        for (int y = 0; y < b->base_h; ++y) {
-            const int top = layout.y + (2 * y + 1) * layout.height / (2 * b->base_h);
-            const int bottom = layout.y + (y + 1) * layout.height / b->base_h;
+        for (int y = 0; y < view_h; ++y) {
+            const int top = layout.y + (2 * y + 1) * layout.height / (2 * view_h);
+            const int bottom = layout.y + (y + 1) * layout.height / view_h;
             const SDL_Rect band{layout.x, top, layout.width, bottom - top};
             SDL_RenderFillRect(b->renderer, &band);
         }
@@ -3306,7 +3351,7 @@ void HostWindow::adjust_scale(int delta) {
     if (s > 8) s = 8;
     if (s == b->scale) return;
     b->scale = s;
-    SDL_SetWindowSize(b->window, b->base_w * s, b->base_h * s);
+    SDL_SetWindowSize(b->window, picture_width(b) * s, picture_height(b) * s);
     SDL_SetWindowPosition(b->window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 }
 
@@ -3355,7 +3400,7 @@ void HostWindow::set_integer_scale(bool enabled) {
     save_presentation_settings(b->launcher_config_path, b->integer_scale, b->scanlines, b->scanline_strength);
 #if !defined(__ANDROID__)
     const bool explicit_view = b->expanded_view || b->resize_driven_view || enabled;
-    SDL_RenderSetLogicalSize(b->renderer, explicit_view ? 0 : b->base_w, explicit_view ? 0 : b->base_h);
+    SDL_RenderSetLogicalSize(b->renderer, explicit_view ? 0 : picture_width(b), explicit_view ? 0 : picture_height(b));
     SDL_RenderSetViewport(b->renderer, nullptr);
 #endif
 }
@@ -3398,7 +3443,7 @@ void HostWindow::set_resize_driven_view(bool enabled) {
     b->resize_driven_view = enabled;
 #if !defined(__ANDROID__)
     const bool explicit_view = b->expanded_view || enabled || b->integer_scale;
-    SDL_RenderSetLogicalSize(b->renderer, explicit_view ? 0 : b->base_w, explicit_view ? 0 : b->base_h);
+    SDL_RenderSetLogicalSize(b->renderer, explicit_view ? 0 : picture_width(b), explicit_view ? 0 : picture_height(b));
     if (explicit_view) SDL_RenderSetViewport(b->renderer, nullptr);
 #endif
     SDL_SetWindowResizable(
@@ -3633,9 +3678,12 @@ void HostWindow::set_host_overlay(void (*overlay)(HostOverlay*)) {
     static_cast<Backend*>(impl_)->host_overlay = overlay;
 }
 
-void HostWindow::set_title_picture(SDL_Texture* (*picture)(SDL_Renderer*, int, int)) {
+void HostWindow::set_title_picture(SDL_Texture* (*picture)(SDL_Renderer*, int, int),
+                                   const TitleView* view) {
     if (!open_ || !impl_) return;
-    static_cast<Backend*>(impl_)->title_picture = picture;
+    auto* b = static_cast<Backend*>(impl_);
+    b->title_picture = picture;
+    b->title_view = view;
 }
 
 float HostWindow::px_per_mm() const {
@@ -4279,7 +4327,7 @@ void HostWindow::set_touch_pad_visible(bool /*visible*/) {}
 void HostWindow::set_view_margins(std::uint32_t, std::uint32_t, std::uint32_t,
                                   std::uint32_t) {}
 void HostWindow::set_host_overlay(void (*)(HostOverlay*)) {}
-void HostWindow::set_title_picture(SDL_Texture* (*)(SDL_Renderer*, int, int)) {}
+void HostWindow::set_title_picture(SDL_Texture* (*)(SDL_Renderer*, int, int), const TitleView*) {}
 float HostWindow::px_per_mm() const { return 96.0f / 25.4f; }
 void HostWindow::set_presentation_anchor_top(bool) {}
 void HostWindow::set_camera_view(int,int,int,int) {}

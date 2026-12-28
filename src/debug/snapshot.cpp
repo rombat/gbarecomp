@@ -214,6 +214,7 @@ bool load_state_bytes(const uint8_t* data, std::size_t size,
     bool readable = version == kSnapshotVersion;
 #if !defined(GBARECOMP_NATIVE_DRAW_JOBS)
     // Same layout, from a native-gpu build: no latched picture, the next frame draws it.
+    static_assert(kSnapshotVersion == 6, "check that version 7 still has the same layout");
     readable = readable || version == 7;
 #endif
     if (!readable) {

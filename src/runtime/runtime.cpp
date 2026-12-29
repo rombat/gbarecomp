@@ -5017,7 +5017,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         long long budget = 0;
         unsigned rest = 0;  // absent from older recordings
         if (std::sscanf(text.c_str(), "%llu %llu %llu %llu %lld %u", &c, &v, &y, &pc,
-                        &budget, &rest) < 5)
+                        &budget, &rest) < 5 || rest > 1)
             return false;
         RuntimeTimingContext t;
         t.cycles = c;

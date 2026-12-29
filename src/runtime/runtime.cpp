@@ -5004,19 +5004,20 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         RuntimeTimingContext t;
         runtime_capture_timing_context(t);
         char text[160];
-        std::snprintf(text, sizeof(text), "%llu %llu %llu %llu %lld",
+        std::snprintf(text, sizeof(text), "%llu %llu %llu %llu %lld %u",
                       static_cast<unsigned long long>(t.cycles),
                       static_cast<unsigned long long>(t.vblank_starts),
                       static_cast<unsigned long long>(t.yielded_vblank),
                       static_cast<unsigned long long>(t.pending_cycles),
-                      static_cast<long long>(t.event_budget));
+                      static_cast<long long>(t.event_budget), t.cpu_cycle_rest);
         return std::string(text);
     };
     diag_host.timing_restore = [](const std::string& text) {
         unsigned long long c = 0, v = 0, y = 0, pc = 0;
         long long budget = 0;
-        if (std::sscanf(text.c_str(), "%llu %llu %llu %llu %lld", &c, &v, &y, &pc,
-                        &budget) != 5)
+        unsigned rest = 0;  // absent from older recordings
+        if (std::sscanf(text.c_str(), "%llu %llu %llu %llu %lld %u", &c, &v, &y, &pc,
+                        &budget, &rest) < 5)
             return false;
         RuntimeTimingContext t;
         t.cycles = c;
@@ -5024,6 +5025,7 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         t.yielded_vblank = y;
         t.pending_cycles = pc;
         t.event_budget = budget;
+        t.cpu_cycle_rest = rest;
         runtime_restore_timing_values(t);
         return true;
     };
@@ -5050,12 +5052,13 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     bool title_view_taken = false;
     const auto take_title_view = [&]() {
         title_view_taken = true;
+        if (opts.cpu_speed) runtime_set_cpu_speed(static_cast<uint32_t>(*opts.cpu_speed));
         if (!opts.title_view) return;
         opts.title_view->frame_width = opts.title_view->width;
         opts.title_view->frame_height = opts.title_view->height;
     };
     take_title_view();
-    // Recording takes the view with the input. Frames it leaves out, while its
+    // Recording takes the view and the CPU speed with the input. Frames it leaves out, while its
     // storage is behind, take it here: a new checkpoint follows them.
     const auto begin_diagnostic_frame = [&](char site, bool repeated) {
         title_view_taken = false;
@@ -5069,8 +5072,9 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         in.gyro = bus.gyro().active() ? bus.gyro().sample_offset() : 0;
         in.solar = bus.solar().active() ? bus.solar().diagnostic_brightness() : -1;
         if (bus.rtc().active()) in.rtc = bus.rtc().diagnostic_host_seconds();
+        take_title_view();
+        in.cpu_speed = static_cast<uint8_t>(runtime_cpu_speed());
         if (opts.title_view) {
-            take_title_view();
             in.width = static_cast<uint16_t>(opts.title_view->frame_width);
             in.height = static_cast<uint16_t>(opts.title_view->frame_height);
             in.extra_left = static_cast<uint16_t>((in.width - 240) / 2);
@@ -5093,6 +5097,8 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
         if (bus.solar().active()) bus.solar().set_diagnostic_brightness(in.solar);
         if (bus.rtc().active() && in.rtc != std::numeric_limits<int64_t>::min())
             bus.rtc().set_diagnostic_host_seconds(in.rtc);
+        if (opts.cpu_speed) *opts.cpu_speed = in.cpu_speed;
+        runtime_set_cpu_speed(in.cpu_speed);
         if (opts.title_view) {
             opts.title_view->width = in.width;
             opts.title_view->height = in.height;

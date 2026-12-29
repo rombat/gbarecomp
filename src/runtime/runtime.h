@@ -267,6 +267,12 @@ struct RunOptions {
     // frame_height alone. 240x160 at least. Touch controls and host overlays
     // don't follow it: they still count in the engine's own picture.
     TitleView* title_view = nullptr;
+    // Optional speed of the guest CPU: 1, or 2 for twice the hardware's, so that
+    // busy scenes slow down less. The screen, sound, timers and DMA keep their
+    // speed. The title may change it at any time, and the next guest frame takes
+    // it. Diagnostic recordings store it with each frame and playback writes it
+    // back here. Link sessions ignore it.
+    int* cpu_speed = nullptr;
     // Optional value for g_runtime_thumb_alu_imm_override, which run_game clears.
     int (*thumb_alu_immediate_override)(std::uint32_t pc, std::uint32_t original,
                                         std::uint32_t* out) = nullptr;

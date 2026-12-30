@@ -5589,7 +5589,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
     for (uint64_t i = 0; i < step_budget && !host_quit; ++i) {
         // Paused: hold the guest still, keep the window alive (input pump,
         // re-present, ~100 Hz idle). Applies to windowed play only.
+        // The frame in progress is already recorded: keys that move during the
+        // pause reach the guest at the next boundary.
+        pump_mid_frame = true;
         service_host_pause();
+        pump_mid_frame = false;
         if (host_quit) break;
         if (!step_once()) break;
         if (input_replay_requested) {
